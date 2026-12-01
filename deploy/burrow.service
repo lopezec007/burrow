@@ -1,0 +1,89 @@
+# systemd unit for Burrow, the portal the home server's web tools live behind.
+# Installed by deploy/install.sh to /etc/systemd/system/burrow.service.
+#
+# Configuration lives in /etc/burrow/burrow.env (see burrow.env.example); the
+# Environment= lines below are the defaults when that file is absent or does
+# not set a variable.
+
+[Unit]
+Description=Burrow portal
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=burrow
+Group=burrow
+# The portal reaches each app through the app's unix socket, which only the
+# app's group may use: the burrow user is a member of every registered app's
+# group (deploy/install-lib.sh, burrow_register_app), and systemd gives the
+# service those groups when it starts. A newly registered app therefore
+# needs one restart of the portal, which its installer does.
+
+# Defaults; values in the EnvironmentFile override these. The database URL
+# connects over PostgreSQL's local socket as the role named like the service
+# user (peer authentication: no password anywhere).
+Environment=BURROW_ADDR=0.0.0.0:443
+Environment=BURROW_HTTP_ADDR=0.0.0.0:80
+Environment=BURROW_DATABASE_URL=postgres:///burrow?host=/var/run/postgresql
+# Where the portal keeps and finds things. Named here one by one, not left to
+# be derived from $STATE_DIRECTORY, which lists the three directories below.
+Environment=BURROW_TLS_DIR=/var/lib/burrow/tls
+Environment=BURROW_BACKUP_DIR=/var/lib/burrow/backups
+Environment=BURROW_UPDATE_DIR=/var/lib/burrow/update
+Environment=BURROW_APPS_DIR=/etc/burrow/apps.d
+Environment=BURROW_CONF=/etc/burrow/burrow.conf
+EnvironmentFile=-/etc/burrow/burrow.env
+
+ExecStart=/usr/local/bin/burrow
+
+# Everything else is in PostgreSQL. The service writes only: the self-signed
+# HTTPS certificate it makes on first start (unless BURROW_TLS_CERT/KEY name
+# one), in tls/; a dump of its schema before an upgrade migrates it, in
+# backups/; and the empty files with which it asks the updater for work, in
+# update/requests/. Those three are its state directories: systemd makes
+# them the service user's and writable. Their parents, /var/lib/burrow and
+# /var/lib/burrow/update, stay root's (deploy/install.sh makes them, group
+# burrow, not writable), so the portal can read update/status and update/log,
+# where the updater (root) reports, but cannot replace them.
+WorkingDirectory=/
+UMask=0077
+StateDirectory=burrow/tls burrow/backups burrow/update/requests
+StateDirectoryMode=0700
+
+Restart=on-failure
+RestartSec=2s
+
+# Hardening. The service needs nothing beyond: listen on TCP ports 443 and
+# 80, talk to PostgreSQL and to the apps over unix sockets, read its own
+# binary, pg_dump, its configuration and the registry in /etc/burrow, and
+# write its state directories. It runs nothing privileged: updates are done
+# by burrow-update.service, which it can only ask.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# The one capability: binding the ports below 1024. An unprivileged process
+# only has it as an ambient capability; nothing else is in reach.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

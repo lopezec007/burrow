@@ -1,0 +1,549 @@
+/* Base styles shared by every Burrow app: the title bar and navigation, the
+   grid table with its pinned header band, buttons and form controls,
+   popovers, menus, pickers, chips, dialogs, toasts and the editable reference
+   tables. Link css/tokens.css first. An app's own stylesheets hold only what
+   is its own (a ledger, a packing list): nothing here is redefined there. */
+
+/* ---------- base ---------- */
+* { box-sizing: border-box; }
+html { height: 100%; }
+body {
+  margin: 0; min-height: 100%;
+  font-family: var(--font); font-size: 14px; color: var(--fg); background: var(--bg);
+  display: flex; flex-direction: column;
+}
+a { color: var(--accent); }
+h1 { font-size: 18px; margin: 0 0 12px; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+h3 { font-size: 13px; margin: 0 0 6px; }
+[hidden] { display: none !important; }
+button, select, input, textarea {
+  font: inherit; color: inherit; background: var(--bg);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px;
+}
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--accent); }
+button { cursor: pointer; background: var(--bg-alt); }
+button:hover { background: var(--bg-hover); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+button.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
+button.danger:hover { color: var(--red); border-color: var(--red); }
+button.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+button.icon { padding: 2px 6px; line-height: 1; }
+button.bare { background: transparent; border-color: transparent; color: var(--fg-muted); }
+button.bare:hover { background: var(--bg-hover); color: var(--fg); }
+button:disabled { opacity: 0.5; cursor: default; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+input::placeholder, textarea::placeholder { color: var(--fg-muted); }
+.icon { display: block; flex: 0 0 auto; }
+/* A key, drawn as a key cap. */
+kbd, .key-cap {
+  display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid var(--border-strong); border-bottom-width: 2px;
+  border-radius: 4px; background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: 11px; font-weight: 600;
+  line-height: 16px; text-align: center; text-transform: uppercase;
+}
+kbd + kbd { margin-left: 3px; }
+code { font-family: var(--mono); font-size: 12.5px; padding: 0 3px; border-radius: 3px; background: var(--code-bg); }
+
+/* ---------- title bar (js/shell.js builds it) ----------
+   The same in every app, left to right: the Burrow button, the app's icon
+   and name, its pages, the current page's controls, the version, the
+   Settings gear and the user.
+
+   Fixed rather than sticky, so it stays as wide as the window when a wide
+   table scrolls the page sideways (a sticky bar scrolled off to the left with
+   the page and the rows showed through beside it). The body makes room for
+   it (--topbar-h is its measured height, set by the shell), and the strip
+   under it (::after) hides rows passing between it and the sticky table
+   headers at any sideways scroll. */
+.topbar {
+  display: flex; align-items: center; gap: 6px 10px; padding: 8px 16px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--border); background: var(--bg-alt);
+  position: fixed; top: 0; left: 0; right: 0; z-index: 10; min-height: 49px;
+}
+.topbar::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 100%; height: var(--page-gap);
+  margin-top: 1px; background: var(--bg); pointer-events: none;
+}
+body { padding-top: var(--topbar-h, 49px); }
+/* The Burrow button: the way to the other apps and back to the portal. */
+.burrow-btn {
+  flex: 0 0 auto; width: 30px; height: 30px; padding: 0; margin-left: -4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius);
+}
+.burrow-btn:hover, .burrow-btn[aria-expanded="true"] { background: var(--bg-hover); border-color: var(--border); }
+.burrow-btn svg { display: block; border-radius: 5px; }
+.brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; letter-spacing: 0.01em; color: var(--fg); text-decoration: none; flex: 0 0 auto; }
+.brand svg { display: block; }
+/* Page navigation: a joined group of buttons, the current page in accent. */
+.nav { display: flex; gap: 0; flex: 0 0 auto; }
+.nav a {
+  display: inline-flex; align-items: center; min-height: 30px; padding: 4px 11px;
+  border: 1px solid var(--border); margin-left: -1px; background: var(--bg-alt);
+  color: var(--fg); text-decoration: none; white-space: nowrap;
+}
+.nav a:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
+.nav a:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.nav a:hover { background: var(--bg-hover); }
+.nav a[aria-current="page"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); position: relative; z-index: 1; }
+.nav:empty { display: none; }
+.icon-btn {
+  flex: 0 0 auto; width: 34px; height: 32px; padding: 0; font-size: 19px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius); color: var(--fg);
+}
+.icon-btn:hover, .icon-btn[aria-current="page"] { background: var(--bg-hover); border-color: var(--border); }
+/* The current page's own controls (filters, date range, export...). The
+   toolbar takes the room left beside the navigation, but never less than
+   about 360px: squeezed narrower its controls stacked one per line and the
+   title bar (and with it every sticky table header under it) grew hundreds of
+   pixels tall. When that room is not there the title bar wraps and the
+   toolbar gets a line of its own (see the media query below). */
+.toolbar { display: flex; gap: 6px; align-items: center; flex: 1 1 360px; flex-wrap: wrap; min-width: 0; }
+@media (max-width: 1100px) {
+  /* Burrow, brand, navigation, version, settings and user on the first line;
+     the page's controls on a full-width line under them. */
+  .toolbar { order: 1; flex-basis: 100%; }
+  .toolbar:not(:has(.slot > *)) { display: none; } /* a page without controls takes no line */
+  /* The version, the gear and the user keep to the right: the first of them that shows takes the room. */
+  .version, .version:empty + .icon-btn, .version:empty + .user { margin-left: auto; }
+}
+/* A phone-sized window: the brand keeps its icon, the navigation tightens,
+   and the version (a tooltip's worth of detail) makes room. */
+@media (max-width: 720px) {
+  .topbar { padding: 6px 10px; }
+  .brand.has-icon { font-size: 0; gap: 0; }
+  .nav a { padding: 4px 8px; }
+  .version { display: none; }
+  .version + .icon-btn, .version + .user { margin-left: auto; }
+  main { padding-left: 10px; padding-right: 10px; }
+  main::before { margin-left: -10px; margin-right: -10px; }
+  .modal-backdrop { padding: 12px; }
+}
+.toolbar .spacer { flex: 1; }
+.toolbar .group { display: flex; gap: 0; }
+.toolbar .group button { border-radius: 0; margin-left: -1px; }
+.toolbar .group button:first-child { border-radius: var(--radius) 0 0 var(--radius); margin-left: 0; }
+.toolbar .group button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 30px; white-space: nowrap; }
+.toolbar .label { color: var(--fg-muted); font-size: 12px; }
+/* An action shown as its icon alone: the label stays in the button as its
+   accessible name (and for the tests) but takes no room; the title says what
+   it does on mouseover. */
+.toolbar button.icon-only { font-size: 0; gap: 0; width: 32px; padding: 0; flex: 0 0 auto; }
+.toolbar button.icon-only svg { width: 16px; height: 16px; }
+/* A section's own controls sit in the title bar as if they were its children. */
+.toolbar .section-tools { display: contents; }
+.toolbar [hidden] { display: none; }
+.toolbar .filter-box { flex: 1 1 120px; max-width: 230px; min-width: 110px; min-height: 30px; padding: 3px 8px; }
+.toolbar button.primary .icon { margin-left: -2px; }
+.version { color: var(--fg-muted); font-size: 12px; font-family: var(--mono); padding: 0 4px; cursor: help; flex: 0 0 auto; }
+.version:empty { display: none; }
+/* The logged-in user, at the far right: a menu button in the user's own colour. */
+.user { flex: 0 0 auto; display: flex; align-items: center; }
+.user:empty { display: none; }
+.user-btn { max-width: 140px; padding: 3px 8px; font-size: 13px; }
+.user-btn .user-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-btn:hover { filter: brightness(0.94); }
+
+/* Each visit to a page renders into slots of its own inside <main> and the
+   toolbar (js/shell.js); a slot lays its children out as if it were not there. */
+.slot { display: contents; }
+
+/* The gap between the title bar and the content is a sticky strip in the page
+   colour (not padding), so sticky header rows pin at their resting place and
+   rows scrolling past are hidden under the strip. */
+main { padding: 0 16px var(--page-gap); flex: 1; min-width: 0; }
+main::before {
+  content: ''; display: block; position: sticky; top: calc(var(--topbar-h, 48px) - 1px); z-index: 8;
+  height: calc(var(--page-gap) + 1px + var(--gap-overlap)); margin: 0 -16px calc(-1px - var(--gap-overlap));
+  background: var(--bg);
+}
+.empty { color: var(--fg-muted); padding: 24px; text-align: center; }
+.hint { color: var(--fg-muted); margin: 0 0 12px; }
+.hint.notice { padding: 8px 12px; border-radius: var(--radius); background: var(--orange-bg); color: var(--fg); }
+.muted { color: var(--fg-muted); }
+.bad { color: var(--red); font-weight: 600; }
+.bad-bg { background: var(--red-bg); }
+.toast {
+  position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+  background: var(--red); color: #fff; padding: 8px 14px; border-radius: var(--radius);
+  z-index: 100; max-width: min(720px, calc(100vw - 32px)); box-shadow: var(--pop-shadow);
+}
+.toast:not([hidden]) { display: flex; align-items: center; gap: 12px; }
+.toast.info { background: var(--fg); color: var(--bg); }
+.toast-action { padding: 1px 10px; background: transparent; color: inherit; border-color: currentColor; font-weight: 600; flex: 0 0 auto; }
+.toast-action:hover { background: rgba(128, 128, 128, 0.3); }
+
+/* ---------- sections and cards ---------- */
+.section { margin: 0 0 28px; }
+.section > h2 { padding-bottom: 6px; border-bottom: 1px solid var(--border); display: flex; align-items: baseline; gap: 10px; }
+.section > h2 .muted { font-weight: 400; font-size: 13px; }
+.section > h2 .spacer { flex: 1; }
+.section > h2 .scope-chip { margin-left: 10px; vertical-align: 2px; font-weight: 500; color: var(--fg-muted); }
+.card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); padding: 12px 14px; }
+.cards { display: flex; flex-wrap: wrap; gap: 12px; }
+/* A headline number with its label. */
+.stat { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.stat-label { color: var(--fg-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.stat-value { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stat-note { color: var(--fg-muted); font-size: 12px; }
+
+/* ---------- grid table ----------
+   One grid template (--cols, set per table) for every row so columns line
+   up. The table is not a scroll container (that would pin the sticky header
+   to the table instead of the window): it grows to its columns' minimum
+   width and the page scrolls sideways on a narrow window. */
+.table {
+  --cols: 1fr;
+  width: fit-content; min-width: 100%;
+  border: 1px solid var(--border); border-radius: var(--radius);
+}
+.table-wrap.constrained { max-width: 1500px; margin: 0 auto; }
+.row {
+  display: grid; grid-template-columns: var(--cols); align-items: center;
+  min-height: var(--row-h); border-top: 1px solid var(--border); position: relative;
+}
+.row:first-child { border-top: none; }
+.row:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+.row > * { padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; min-width: 0; }
+/* (.entry: a row an app lays out itself, with its own hover.) */
+.row:not(.header):not(.editing):not(.detail):not(.group-row):not(.total-row):not(.entry):hover { background: var(--bg-hover); }
+/* The header row: a tinted, framed band pinned under the title bar. The row
+   itself is a square page-colour backing; the pseudo-element over it (behind
+   the cells) is the tinted frame, 1px wider so it covers the table border. */
+.row.header {
+  background: var(--bg); color: var(--header-fg); font-weight: 600; font-size: 12px;
+  text-transform: uppercase; letter-spacing: 0.04em; min-height: 36px;
+  position: sticky; top: calc(var(--topbar-h, 48px) + var(--page-gap) + 1px); z-index: 9;
+}
+.row.header::before {
+  content: ''; position: absolute; inset: -1px; z-index: -1;
+  background: var(--header-bg); border: 1px solid var(--header-border);
+  border-radius: var(--radius) var(--radius) 0 0; box-shadow: var(--header-shadow);
+}
+/* A table further down a page (not the first thing under the title bar)
+   keeps its header in the flow. */
+.table.static-header .row.header { position: relative; top: auto; z-index: 1; }
+.row.header .sortable { cursor: pointer; user-select: none; gap: 3px; }
+.row.header .sortable:hover { color: var(--fg); }
+.row .num { justify-content: flex-end; font-variant-numeric: tabular-nums; }
+.row .center { justify-content: center; }
+.row .mono { font-family: var(--mono); font-size: 12.5px; }
+.row .actions { display: flex; gap: 4px; justify-content: flex-end; align-items: center; overflow: visible; }
+.row .actions > button { flex: 0 0 auto; width: 24px; height: 24px; padding: 0; line-height: 0; display: inline-flex; align-items: center; justify-content: center; }
+.row .actions > button:not(.primary) { background: transparent; border-color: transparent; color: var(--fg-muted); }
+.row .actions > button:not(.primary):hover { background: var(--bg-hover); color: var(--fg); }
+.row .actions > button.danger:hover { color: var(--red); }
+.row .actions .icon { width: 14px; height: 14px; }
+/* A band that groups the rows beneath it. */
+.row.group-row { background: color-mix(in srgb, var(--bg-alt) 70%, var(--bg)); font-weight: 600; }
+.row.total-row { font-weight: 650; background: var(--bg-alt); border-top: 2px solid var(--border-strong); }
+.row.retired { color: var(--fg-muted); }
+.row.retired .name { text-decoration: line-through; }
+/* New (unsaved) row: an accent bar down the left. */
+.row.new { box-shadow: inset 3px 0 0 0 var(--accent); }
+/* A detail row spanning the table under its item row. */
+.row.detail { display: block; border-top: none; padding: 2px 8px 10px; }
+.row.detail > * { display: block; white-space: normal; overflow: visible; padding: 0; }
+.caret {
+  flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: none; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--fg-muted); cursor: pointer; font-size: 11px; line-height: 1;
+}
+.caret::before { content: "▸"; display: inline-block; transition: transform 0.1s; }
+.caret[aria-expanded="true"]::before { transform: rotate(90deg); }
+.caret:hover { color: var(--fg); background: transparent; }
+
+/* ---------- inline editing (every field is a live control) ---------- */
+.cell-input, .cell-select {
+  width: 100%; min-width: 0; background: transparent; border: 1px solid transparent;
+  border-radius: 4px; padding: 2px 4px; font: inherit; color: inherit;
+}
+.cell-input:hover, .cell-select:hover { border-color: var(--border); }
+.cell-input:focus, .cell-select:focus { outline: none; border-color: var(--accent); background: var(--bg); }
+.cell-input.num { text-align: right; font-variant-numeric: tabular-nums; }
+.cell-input.invalid, input.invalid, select.invalid { border-color: var(--red) !important; background: var(--red-bg); }
+.cell-select { cursor: pointer; }
+/* Text that becomes an editor on click. */
+.cell-text { cursor: text; padding: 2px 4px; border: 1px solid transparent; border-radius: 4px; min-height: 22px; min-width: 24px; overflow: hidden; text-overflow: ellipsis; }
+.cell-text:hover { border-color: var(--border); }
+.cell-text.empty { color: var(--fg-muted); font-style: italic; }
+.cell-text:focus-visible { outline: 2px solid var(--accent); }
+
+/* ---------- chips and badges ---------- */
+.chip {
+  display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--bg-alt); border: 1px solid var(--border);
+}
+.chip.colored { border-color: transparent; }
+.chip.small { font-size: 11px; padding: 0 6px; line-height: 16px; }
+.badge {
+  display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--accent); color: var(--accent-fg);
+  font-size: 11px; font-weight: 600; line-height: 18px; text-align: center;
+}
+/* A colour dot before a name (an owner, a status, an option in a picker).
+   (.owner-dot is the same thing under Squirrel's older name.) */
+.dot, .owner-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; margin-right: 6px; }
+
+/* ---------- popovers, menus and pickers (js/widgets.js) ---------- */
+.popover {
+  position: fixed; z-index: 60; padding: 10px; margin: 0; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto;
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--pop-shadow); font-size: 13px; font-weight: normal; white-space: normal;
+}
+/* A picker or menu opened from inside a dialog floats above it. */
+body:has(> .modal-backdrop) > .popover { z-index: 90; }
+.popover.flush { padding: 0; }
+/* Menu of actions (menuButton): buttons, links, separators and notes. */
+.menu { display: flex; flex-direction: column; min-width: 160px; padding: 4px 0; }
+.menu button, .menu a {
+  display: flex; align-items: center; gap: 8px; border: none; border-radius: 0; background: transparent;
+  text-align: left; padding: 6px 12px; color: var(--fg); text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.menu button:hover, .menu a:hover { background: var(--bg-hover); }
+.menu button:focus-visible, .menu a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.menu button:disabled { cursor: default; background: transparent; }
+.menu [aria-current="true"] { font-weight: 650; }
+.menu [aria-current="true"]::after { content: "✓"; margin-left: auto; padding-left: 14px; color: var(--accent); }
+.menu .menu-icon { flex: 0 0 auto; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; }
+.menu .menu-icon img, .menu .menu-icon svg { display: block; width: 18px; height: 18px; border-radius: 4px; }
+.menu .menu-hint { margin-left: auto; padding-left: 14px; color: var(--fg-muted); font-size: 11.5px; }
+.menu .menu-sep { height: 1px; margin: 4px 0; background: var(--border); }
+.menu .menu-note { padding: 6px 12px; color: var(--fg-muted); font-style: italic; white-space: normal; max-width: 260px; }
+/* Combo box: a text input with a list of matches under it. */
+.combo { position: relative; display: inline-flex; min-width: 0; width: 100%; }
+.combo-input { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.combo-list { padding: 4px 0; min-width: 180px; max-width: min(520px, calc(100vw - 16px)); max-height: 320px; overflow-y: auto; white-space: nowrap; }
+.combo-group { padding: 6px 10px 2px; color: var(--fg-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+.combo-opt { display: flex; gap: 8px; align-items: baseline; padding: 4px 10px; cursor: pointer; }
+.combo-opt.active { background: var(--bg-hover); }
+.combo-opt .combo-label { overflow: hidden; text-overflow: ellipsis; }
+.combo-opt .dot { margin-right: 0; align-self: center; }
+.combo-opt .combo-hint { color: var(--fg-muted); font-size: 11.5px; margin-left: auto; padding-left: 12px; }
+.combo-opt.create { color: var(--accent); }
+.combo-empty { padding: 4px 10px; color: var(--fg-muted); font-style: italic; }
+/* Multi-select filter: a button with a count badge and a checklist popover. */
+.multi-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; white-space: nowrap; }
+.multi-btn.on { border-color: var(--accent); }
+.multi-panel { width: 260px; display: flex; flex-direction: column; gap: 6px; }
+.multi-search { width: 100%; }
+.multi-actions { display: flex; gap: 6px; }
+.multi-actions button { font-size: 12px; padding: 1px 8px; }
+.multi-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; margin: 0 -4px; }
+.multi-opt { display: flex; align-items: center; gap: 7px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+.multi-opt:hover { background: var(--bg-hover); }
+.multi-opt input { margin: 0; flex: 0 0 auto; }
+.multi-opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multi-opt .dot { margin-right: 0; }
+/* An option's hint (a code, say) in a filter list, as in the combo lists. */
+.multi-opt .combo-hint { flex: 0 0 auto; margin-left: auto; padding-left: 12px; color: var(--fg-muted); font-size: 11.5px; }
+button.nest-item .combo-hint { color: var(--fg-muted); font-size: 11.5px; }
+button.nest-item[aria-pressed="true"] .combo-hint { color: inherit; opacity: 0.8; }
+.multi-group { padding: 6px 4px 2px; color: var(--fg-muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+/* Nested picker (combo and multiSelect with nested: true): boxes holding
+   boxes holding the items, like a treemap; --nest-c is the outer box's
+   colour (an option's pathColor). */
+.combo-pop.nested { max-width: min(900px, calc(100vw - 16px)); }
+.combo-pop.nested .combo-list { max-width: none; max-height: min(66vh, 580px); padding: 8px; white-space: normal; }
+.multi-panel.nested { width: min(900px, calc(100vw - 40px)); }
+.multi-panel.nested .multi-list { max-height: min(62vh, 540px); margin: 0; padding: 1px; }
+.nest { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.nest-cat {
+  --nest-c: var(--fg-muted);
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 8px;
+  border: 1px solid color-mix(in srgb, var(--nest-c) 55%, var(--border)); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--nest-c) 11%, var(--bg));
+}
+.nest-head { display: flex; align-items: center; min-height: 20px; }
+.nest-cat > .nest-head { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.03em; color: color-mix(in srgb, var(--nest-c) 55%, var(--fg)); }
+.nest-subs { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
+.nest-sub {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 3px 6px 6px;
+  border: 1px solid color-mix(in srgb, var(--nest-c) 30%, var(--border)); border-radius: 5px; background: var(--bg);
+}
+.nest-sub > .nest-head { font-size: 11.5px; font-weight: 600; color: var(--fg-muted); }
+.nest-items { display: flex; flex-wrap: wrap; gap: 4px; }
+.nest-item, .combo-opt.nest-item {
+  display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 8px; font-size: 13px; line-height: 1.35; white-space: nowrap; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 4px; background: color-mix(in srgb, var(--nest-c) 7%, var(--bg-alt)); color: var(--fg);
+}
+.nest-item:hover, .combo-opt.nest-item.active { background: color-mix(in srgb, var(--nest-c) 30%, var(--bg)); border-color: var(--nest-c); }
+.combo-opt.nest-item.current { font-weight: 650; border-color: var(--nest-c); }
+.combo-opt.nest-item .combo-hint { margin-left: 0; padding-left: 0; }
+.nest-item .dot { align-self: center; margin-right: 0; flex: 0 0 auto; }
+.nest-toggle { padding: 0 6px; margin-left: -6px; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.nest-toggle:hover { background: color-mix(in srgb, var(--nest-c) 24%, var(--bg)); border-color: var(--nest-c); }
+.nest-item[aria-pressed="true"], .nest-toggle[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+
+/* ---------- forms and dialogs ---------- */
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field > label, .field-label { font-size: 11px; font-weight: 600; color: var(--fg-muted); text-transform: uppercase; letter-spacing: 0.02em; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px; }
+.form-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, 0.4); display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; overflow: auto; }
+.modal {
+  width: min(640px, 100%); background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); display: flex; flex-direction: column;
+}
+.modal.wide { width: min(980px, 100%); }
+.modal.narrow { width: min(420px, 100%); }
+.modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.modal-head h2 { margin: 0; flex: 1; }
+.modal-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.modal-body > p { margin: 0; line-height: 1.45; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
+.modal-foot .spacer { flex: 1; }
+
+/* A stacked form: a label over each box (logging in, changing a password;
+   the portal's pages, and any dialog that asks for a few values). */
+.login-card { width: min(380px, 100%); background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 22px; box-shadow: var(--pop-shadow); }
+.login-card h1 { margin: 0 0 14px; font-size: 20px; }
+.login-form { display: flex; flex-direction: column; gap: 10px; }
+.login-field { display: flex; flex-direction: column; gap: 4px; }
+.login-field > span { font-size: 12.5px; color: var(--fg-muted); }
+.login-field input, .login-field select { width: 100%; box-sizing: border-box; }
+.login-field[hidden], .pw-meter[hidden], .login-note[hidden] { display: none; }
+.login-note { margin: 0; font-size: 12.5px; }
+.login-error { margin: 0; color: var(--red); font-size: 13px; }
+.login-actions { display: flex; justify-content: flex-end; }
+/* A page that is only a form (the portal's login): the title bar keeps the name. */
+body.login-mode .topbar > :not(.brand) { display: none; }
+main.page-login { display: flex; justify-content: center; padding-top: 8vh; }
+/* Password strength: four bars and a word. */
+.pw-meter { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-muted); margin-top: -4px; }
+.pw-bar { display: flex; gap: 3px; flex: 0 0 120px; }
+.pw-bar span { flex: 1; height: 5px; border-radius: 3px; background: var(--border); }
+.pw-meter[data-score="0"] .pw-bar span.on { background: var(--red); }
+.pw-meter[data-score="1"] .pw-bar span.on { background: var(--orange); }
+.pw-meter[data-score="2"] .pw-bar span.on { background: #c9a227; }
+.pw-meter[data-score="3"] .pw-bar span.on, .pw-meter[data-score="4"] .pw-bar span.on { background: var(--green); }
+.pw-unset { color: var(--fg-muted); }
+
+/* ---------- editable tables (js/refedit.js) ----------
+   .live-table is any table whose rows are live rows: refTable() makes one
+   (.ref-table.live-table); an app that builds a table of its own from
+   liveRow / draftRow gives it the class. */
+/* A cell holding a control is padded less, so the text inside the control
+   lines up with the header label above it (8px in from the cell's edge). */
+.live-table .row:not(.header) > .ed { padding-left: 3px; padding-right: 3px; }
+.live-table .row > .ed.center { padding-left: 8px; padding-right: 8px; }
+.live-table .row {
+  /* a draft scrolled into view clears the pinned header row */
+  scroll-margin-top: calc(var(--topbar-h, 48px) + var(--page-gap) + 44px); scroll-margin-bottom: 12px;
+}
+.live-table > .empty { border-top: 1px solid var(--border); padding: 20px; }
+.live-table .row > .ed input[type="checkbox"] { width: 15px; height: 15px; margin: 0; cursor: pointer; }
+.live-table .row > .ed input[type="checkbox"]:disabled { cursor: default; }
+.live-table .row .cell-input.upper { text-transform: uppercase; }
+.live-table .row .cell-input.upper::placeholder { text-transform: none; }
+.live-table .row .cell-input:disabled, .live-table .row .cell-select:disabled { border-color: transparent; cursor: not-allowed; opacity: 1; }
+.live-table .cell-select.placeholder { color: var(--fg-muted); }
+.live-table .cell-select option { color: var(--fg); background: var(--bg); }
+/* A draft row's controls are drawn as boxes: they are waiting to be filled in. */
+.live-table .row.new { background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+.live-table .row.new .cell-input, .live-table .row.new .cell-select { border-color: var(--border); background: var(--bg); }
+.live-table .row.new .cell-input:focus, .live-table .row.new .cell-select:focus { border-color: var(--accent); }
+/* Retired rows are muted and their name is struck through. */
+.live-table .row.retired .cell-input, .live-table .row.retired .cell-select { color: var(--fg-muted); }
+.live-table .row.retired .name .cell-input { text-decoration: line-through; }
+.live-table .row.retired .dot, .live-table .row.retired .owner-dot, .live-table .row.retired .swatch { opacity: 0.5; }
+/* Read-only values (times, computed figures) are plain text. */
+.live-table .row .ts { color: var(--fg-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; cursor: default; overflow: hidden; text-overflow: ellipsis; }
+.live-table .row .computed { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.live-table .row > .ed .dot, .live-table .row > .ed .owner-dot { margin: 0 1px 0 5px; }
+/* A field that cannot be edited says why in a small chip (and its tooltip). */
+.live-table .row .lock-chip { flex: 0 0 auto; margin: 0 6px; color: var(--fg-muted); cursor: help; }
+/* The cell that was just saved blinks green once. */
+@keyframes cell-saved { from { background-color: var(--green-bg); } to { background-color: transparent; } }
+.live-table .row > .saved { animation: cell-saved 0.9s ease-out; }
+@media (prefers-reduced-motion: reduce) { .live-table .row > .saved { animation: none; } }
+/* The open-in-new-tab link beside a field holding an address. */
+.live-table .open-link {
+  flex: 0 0 auto; width: 22px; height: 22px; margin-left: 2px; border-radius: 4px;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--fg-muted);
+}
+.live-table .open-link:hover { color: var(--accent); background: var(--bg-hover); }
+.live-table .open-link:focus-visible { outline: 2px solid var(--accent); }
+/* A shortcut key, edited as a key cap. */
+.live-table .cell-input.key-input {
+  width: 30px; padding: 1px 0; text-align: center; text-transform: uppercase; font-family: var(--mono); font-weight: 600;
+  border: 1px solid var(--border-strong); border-bottom-width: 2px; background: var(--bg);
+}
+.live-table .cell-input.key-input::placeholder { text-transform: none; font-weight: 400; font-size: 11px; }
+/* Colour swatch and its palette. */
+.swatch {
+  flex: 0 0 auto; width: 18px; height: 18px; padding: 0; margin: 0 8px 0 5px; cursor: pointer;
+  border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.25); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5) inset;
+}
+.swatch.none { border: 1px dashed var(--fg-muted); box-shadow: none; }
+.swatch:hover { transform: scale(1.15); border-color: var(--fg); background-color: transparent; }
+.swatch:disabled { cursor: not-allowed; transform: none; opacity: 1; }
+.swatch-label { font-family: var(--mono); font-size: 12.5px; }
+.swatch-label.auto { font-family: var(--font); color: var(--fg-muted); }
+.swatch-pop .swatch-grid { display: grid; grid-template-columns: repeat(6, 24px); gap: 6px; }
+.swatch-pop .swatch-opt { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+.swatch-pop .swatch-opt:hover { transform: scale(1.12); }
+.swatch-pop .swatch-opt[aria-pressed="true"] { border-color: var(--fg); box-shadow: 0 0 0 2px var(--bg) inset; }
+.swatch-pop .swatch-actions { display: flex; gap: 6px; margin-top: 10px; position: relative; }
+.swatch-pop .swatch-actions button { font-size: 12px; padding: 2px 8px; flex: 1 1 auto; }
+.swatch-pop .swatch-custom-input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* ---------- a page of sections: the list on the left, the chosen one beside it ----------
+   (an app's Settings; the portal's admin pages) */
+.settings-layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 22px; align-items: start; }
+/* (z-index: above the strip that fills the gap under the title bar, main::before,
+   which would otherwise lie over the top edge of the first entry.) */
+.settings-nav {
+  position: sticky; top: calc(var(--topbar-h, 48px) + var(--page-gap)); z-index: 9;
+  max-height: calc(100vh - var(--topbar-h, 48px) - 2 * var(--page-gap)); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 1px;
+}
+.settings-nav-group {
+  padding: 12px 10px 4px; color: var(--fg-muted); font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.settings-nav-group:first-child { padding-top: 2px; }
+.settings-nav a {
+  display: flex; align-items: baseline; gap: 8px; padding: 5px 10px;
+  border: 1px solid transparent; border-radius: var(--radius); color: var(--fg); text-decoration: none;
+}
+.settings-nav a:hover { background: var(--bg-hover); }
+.settings-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-nav a[aria-current="page"] { background: var(--header-bg); border-color: var(--header-border); font-weight: 600; }
+.settings-nav .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-nav .count { flex: 0 0 auto; color: var(--fg-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.settings-body { min-width: 0; }
+.settings-body .section { margin-bottom: 0; }
+.settings-body .hint { max-width: 860px; line-height: 1.45; }
+/* A narrower window: the section list becomes a strip above the table. */
+@media (max-width: 1280px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .settings-nav { position: static; max-height: none; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px; }
+  .settings-nav-group, .settings-nav-group:first-child { padding: 4px 4px 4px 12px; }
+  .settings-nav-group:first-child { padding-left: 0; }
+  .settings-nav a { padding: 3px 9px; gap: 6px; }
+  .settings-nav .label { flex: 0 1 auto; }
+}
+
+/* ---------- print ----------
+   Paper gets the page's content without its controls: no title bar, no
+   action buttons, the light theme whatever the screen's (tokens.css). What a
+   page prints beyond that is its own business. */
+.print-only { display: none; }
+@media print {
+  @page { margin: 9mm; }
+  body { background: #fff; font-size: 11px; padding-top: 0; }
+  .topbar, #toast, .popover, .modal-backdrop, main::before { display: none !important; }
+  main { padding: 0; }
+  .print-only { display: block; }
+  .row .actions, .settings-nav { display: none !important; }
+  .settings-layout { display: block; }
+  .row.header { position: static; }
+  .row { break-inside: avoid; }
+  .row:not(.header):hover { background: none !important; }
+}

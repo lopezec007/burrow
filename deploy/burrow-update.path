@@ -1,0 +1,14 @@
+# Starts burrow-update.service whenever the portal has left a request in
+# /var/lib/burrow/update/requests (an empty file named <action>-<name>; see
+# deploy/update.sh). If more arrive while the updater runs, it is started
+# again when it has finished. Installed and enabled by deploy/install.sh.
+
+[Unit]
+Description=Watch for update requests from the Burrow portal
+
+[Path]
+DirectoryNotEmpty=/var/lib/burrow/update/requests
+Unit=burrow-update.service
+
+[Install]
+WantedBy=multi-user.target

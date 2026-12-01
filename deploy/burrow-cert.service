@@ -1,0 +1,30 @@
+# Gets or renews Burrow's Let's Encrypt certificate (deploy/burrow-cert.sh).
+# Installed by deploy/setup-cert.sh; started daily by burrow-cert.timer, or
+# by hand: systemctl start burrow-cert && journalctl -u burrow-cert
+
+[Unit]
+Description=Burrow HTTPS certificate (Let's Encrypt via Cloudflare DNS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Root: it writes the certificate group-readable by the burrow user.
+EnvironmentFile=/etc/burrow/cert.env
+ExecStart=/usr/local/lib/burrow/burrow-cert.sh
+StateDirectory=burrow-cert
+StateDirectoryMode=0700
+UMask=0077
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/etc/burrow/tls
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true

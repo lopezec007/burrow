@@ -1,0 +1,14 @@
+/burrow
+/bin/
+/dist/
+node_modules/
+e2e/test-results/
+e2e/playwright-report/
+/.claude/worktrees/
+*.env
+!deploy/*.env.example
+/backups/
+/tls/
+go.work
+go.work.sum
+/dev/

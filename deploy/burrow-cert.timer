@@ -1,0 +1,14 @@
+# Daily check of Burrow's HTTPS certificate; it is renewed when 30 days or
+# fewer are left. Installed and enabled by deploy/setup-cert.sh.
+
+[Unit]
+Description=Daily renewal check of Burrow's HTTPS certificate
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=6h
+# A run missed while the machine was off happens at the next boot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,25 @@
+# Runs the update work the portal asked for (deploy/update.sh): checking for,
+# and installing, the latest release of Burrow and of the apps behind it.
+# Installed by deploy/install.sh; started by burrow-update.path whenever the
+# portal has left a request, or by hand (it does nothing without one):
+#   journalctl -u burrow-update      what the runs did
+#   /var/lib/burrow/update/log/      each component's last run in full
+
+[Unit]
+Description=Burrow updater (checks for and installs releases the portal asked for)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Root, and not sandboxed: an install runs the component's own
+# deploy/install.sh, which installs packages, units and binaries. What it can
+# be asked to do is fixed by the script; the portal chooses only which
+# registered component and whether to check or install. git and the compiler
+# run as the checkout's owner.
+ExecStart=/usr/local/lib/burrow/update.sh
+# A build from a cold cache and an installer that waits for apt take a while.
+TimeoutStartSec=45min
+# The installer restarts the services it installs; nothing it leaves behind
+# belongs to this unit.
+KillMode=control-group

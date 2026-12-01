@@ -1,0 +1,72 @@
+/* Theme tokens for every Burrow app: one palette, light and dark, following
+   the system's setting. Link this file before base.css. An app adds tokens of
+   its own in its own stylesheet (Squirrel's --pending-bg, the planner's row
+   tints); it does not redefine these. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-alt: #f5f6f8;
+  --bg-hover: #eef1f5;
+  --fg: #1c1f24;
+  --fg-muted: #6b7280;
+  --border: #d9dde3;
+  --border-strong: #9aa3ad;
+  --accent: #2f6fdb;
+  --accent-fg: #ffffff;
+  --orange: #e8891c;
+  --orange-bg: rgba(232, 137, 28, 0.18);
+  --red: #d62828;
+  --red-bg: rgba(214, 40, 40, 0.18);
+  --green: #2e8540;
+  --green-bg: rgba(46, 133, 64, 0.16);
+  --mask: rgba(128, 128, 128, 0.45);
+  --code-bg: rgba(100, 110, 125, 0.16);
+  --radius: 6px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --row-h: 34px;
+  --page-gap: 12px; /* between the title bar and the content; sticky header rows rest here (base.css main::before) */
+  --gap-overlap: 3px; /* how far the gap strip reaches under the things pinned below it */
+  /* A table's header row: a band tinted with the accent, framed a shade
+     darker than the rows, its text darker than muted labels. */
+  --header-bg: color-mix(in srgb, var(--accent) 9%, var(--bg-alt));
+  --header-border: color-mix(in srgb, var(--accent) 35%, var(--border));
+  --header-fg: color-mix(in srgb, var(--fg) 65%, var(--fg-muted));
+  --header-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+  --pop-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b;
+    --bg-alt: #1d2026;
+    --bg-hover: #262a32;
+    --fg: #cdd2d8; /* a soft grey-white: pure white on the dark page is harsh */
+    --fg-muted: #9aa3ad;
+    --border: #353a43;
+    --border-strong: #6b7380;
+    --accent: #6ea0ff;
+    --accent-fg: #0b1220;
+    --orange: #f3a24a;
+    --orange-bg: rgba(243, 162, 74, 0.22);
+    --red: #ff5c5c;
+    --red-bg: rgba(255, 92, 92, 0.22);
+    --green: #5fc27a;
+    --green-bg: rgba(95, 194, 122, 0.18);
+    --mask: rgba(60, 60, 60, 0.55);
+    --code-bg: rgba(255, 255, 255, 0.11);
+    --header-bg: color-mix(in srgb, var(--accent) 14%, var(--bg-alt));
+    --header-border: color-mix(in srgb, var(--accent) 40%, var(--border));
+    --header-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    --pop-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  }
+}
+/* Paper is always the light theme, whatever the screen's. */
+@media print {
+  :root {
+    color-scheme: light;
+    --bg: #ffffff; --bg-alt: #f5f6f8; --bg-hover: #eef1f5; --fg: #1c1f24; --fg-muted: #555b66;
+    --border: #c9ced6; --border-strong: #8b949e; --accent: #2f6fdb; --accent-fg: #ffffff;
+    --header-bg: #eef1f5; --header-border: #9aa3ad; --header-fg: #3a4049; --header-shadow: none; --pop-shadow: none;
+  }
+}

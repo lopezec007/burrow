@@ -1,0 +1,402 @@
+# Burrow: design and the app contract
+
+Burrow is the portal the home server's web tools live behind, and the library
+they share. This file is the contract between the portal, the library and an
+app; the README says how to install and use it.
+
+```
+browser / other programs
+        │ https :443            (plain http :80 redirects)
+┌───────▼───────────────────────────┐
+│ burrow (portal)                   │  TLS, login, sessions, API tokens,
+│   /            launcher, admin    │  users, updates
+│   /api/...     portal API         │
+│   /<app>/...   reverse proxy ─────┼──► unix socket /run/<app>/<app>.sock
+└───────────────────────────────────┘      the app: own repo, binary, unit
+        PostgreSQL database "burrow":  schema Core (portal) + one schema per app
+```
+
+Decided, not open: path prefixes on one host name; a reverse proxy to separate
+processes over unix sockets; one database with a schema per app; everyone who
+can log in can use every app (no per-app access); updates follow the latest
+`v*` git tag; Debian 13, systemd, no containers.
+
+## 1. Names and places
+
+| Thing | Value |
+|---|---|
+| Go module | `github.com/lopezec007/burrow` (Go 1.26.6; the portal's `main.go` is at the repo root, like the apps) |
+| Binary, system user and group, database, database role | `burrow` |
+| Portal's schema | `Core` |
+| Group role every app's database role is a member of | `burrow_apps` (NOLOGIN) |
+| Configuration | `/etc/burrow/burrow.env` |
+| App registry | `/etc/burrow/apps.d/<name>.conf` (+ `<name>.svg`); the portal's own entry is `/etc/burrow/burrow.conf` |
+| State | `/var/lib/burrow/` : `tls/`, `backups/`, `update/{requests,status,log}/` |
+| Scripts shared with app installers | `/usr/local/lib/burrow/` : `install-lib.sh`, `update.sh`, `burrow-cert.sh`, `lego` |
+| Session cookie | `__Host-burrow-session` (HttpOnly, Secure, SameSite=Strict, Path=/) |
+
+An app name matches `^[a-z][a-z0-9-]{0,30}$` and is not one of the portal's
+own top-level paths: `api`, `_ui`, `css`, `js`, `img`, `static`, `burrow`,
+`login`, `logout`, `favicon.ico`, `robots.txt`.
+
+SQL conventions are Squirrel's and Packrat's: `Capitalized_Snake_Case`
+identifiers written unquoted (so PostgreSQL folds them: `Core.Users` is
+`core.users` in psql), `PK_`/`FK_`/`UN_`/`CK_`/`IX_`/`TR_`/`VW_` prefixes,
+time columns suffixed with their zone (`Created_UTC`, `..._LPT`), numbered
+migration files that are never edited once released.
+
+## 2. The database
+
+One database `burrow`. The portal's role `burrow` owns schema `Core`; each
+app's role (peer authentication over the local socket, as before) owns the
+schema named after it and is a member of `burrow_apps`.
+
+An app connects with `search_path = <app>, core`, so its SQL stays
+unqualified: `FROM Users` is `Core.Users`, `CREATE TABLE` lands in the app's
+schema. Each schema has its own `Schema_Migrations`; the migration runner
+addresses it as `current_schema()`.Schema_Migrations, never unqualified.
+
+### Core (migrations in `core/migrations/`, applied by the portal on start)
+
+```
+Users         ID smallserial PK, Name varchar(127) UNIQUE, Color char(7) NULL ('#rrggbb'),
+              Is_Virtual bool, Is_Admin bool, Password_Hash varchar(255) NULL (argon2id PHC)
+              CK: not (Is_Virtual and (Password_Hash is not null or Is_Admin))
+              trigger: making a user virtual clears the password and admin flag and deletes their sessions
+User_Sessions Token_Hash bytea PK (SHA-256 of the cookie token), User_ID -> Users ON DELETE CASCADE,
+              Created_UTC, Last_Seen_UTC
+API_Tokens    ID serial PK, App varchar(31), Name varchar(63), UNIQUE (App, Name),
+              Token_Hash bytea UNIQUE, Created_UTC, Last_Used_UTC NULL
+UTC_Now()     as in Squirrel
+```
+
+`burrow_apps` gets `USAGE` on `Core`, and on `Core.Users`
+`SELECT (ID, Name, Color, Is_Virtual, Is_Admin)` and `REFERENCES (ID)`: apps
+read users and point foreign keys at them, and cannot see password hashes,
+sessions or tokens, nor change a user. The grants are made by the Core
+migration itself, inside a `DO` block that skips them when the role does not
+exist (scratch and test databases).
+
+Users are managed in the portal only. A user that an app's rows refer to
+cannot be deleted (the foreign key refuses; the portal says which app).
+A virtual user is an owner that is not a person (a couple's "Joint"): it
+cannot log in and is not offered on the login page. Admins manage users,
+API tokens and updates; everything else is the same for everyone. The first
+user of a new installation is an admin, and the last admin cannot be
+demoted, made virtual or deleted.
+
+### Go packages (importable by apps)
+
+```go
+// github.com/lopezec007/burrow/db
+type Options struct {
+    App        string            // application_name
+    Loc        *time.Location    // session time zone; nil leaves the server's
+    SearchPath string            // e.g. "squirrel, core"; "" leaves it
+    Params     map[string]string // further runtime parameters (e.g. jit=off)
+}
+func Open(ctx context.Context, dsn string, o Options) (*pgxpool.Pool, error)
+
+type Migrator struct {
+    FS      fs.FS  // holds Dir/NNNN_name.sql
+    Dir     string // "migrations"
+    App     string // for messages ("install a newer squirrel")
+    LockKey int64  // advisory lock, distinct per app
+    Before  func(ctx context.Context, current, target int) error // before migrating a schema already in use
+}
+func (m Migrator) Run(ctx context.Context, pool *pgxpool.Pool) (applied []string, err error)
+
+type BackupOptions struct {
+    Schema string // dump only this schema (pg_dump -n); "" = the whole database
+    Prefix string // file name prefix, e.g. "squirrel-pre-migration"
+    Label  string // e.g. "v14"
+    Keep   int    // newest files with Prefix to keep; 0 = all
+}
+func Backup(ctx context.Context, dsn, dir string, o BackupOptions) (path string, err error)
+
+// github.com/lopezec007/burrow/core
+func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) // the Core schema, into current_schema()
+type User struct { ID int64; Name string; Color *string; IsVirtual, IsAdmin bool }  // JSON: id, name, color, is_virtual, is_admin
+func Users(ctx context.Context, q Querier) ([]User, error)        // what an app may read, by name
+func UserByID(ctx context.Context, q Querier, id int64) (User, error)
+func UserByName(ctx context.Context, q Querier, name string) (User, error)
+
+// github.com/lopezec007/burrow/testdb
+// A throwaway pair of schemas (t_<hex>_core with Core migrated, t_<hex> for the app)
+// in the database named by the environment variable; dropped when the test ends.
+// The pool's search_path is "t_<hex>, t_<hex>_core". Skips the test when the variable is unset.
+func New(t testing.TB, o Options) *pgxpool.Pool   // Options{EnvVar, App, Loc, Params}
+func AddUser(t testing.TB, pool *pgxpool.Pool, name string) int64
+
+// github.com/lopezec007/burrow/web
+func Static(fsys fs.FS, live bool) http.Handler  // Squirrel's: ETags, gzip, hashed URLs, import map, modulepreload
+func Gzip(h http.Handler) http.Handler
+func Mount(base fs.FS, mounts map[string]fs.FS) fs.FS   // e.g. {"_ui": ui.FS}
+
+// github.com/lopezec007/burrow/ui
+var FS fs.FS   // css/..., js/... : the shared front end (section 5)
+
+// github.com/lopezec007/burrow/app
+type Identity struct {
+    Auth   string // "session", "token" or "dev"
+    UserID int64  // the logged-in user; 0 for a token
+    Token  string // the API token's name; "" for a session
+}
+func Listen(addr string) (net.Listener, error)  // "unix:/run/x/x.sock" (stale socket removed, mode 0660) or "host:port"
+type Guard struct {
+    DevUser int64    // > 0: every request is this user (Auth "dev"); for development and e2e tests
+    Public  []string // exact paths served without an identity; "/api/version" always is
+}
+func (g Guard) Wrap(next http.Handler) http.Handler // 401 {"error":"not logged in"} without an identity
+func From(ctx context.Context) (Identity, bool)
+func Serve(ctx context.Context, ln net.Listener, h http.Handler) error // until ctx is done, then a graceful shutdown
+func SecurityHeaders(h http.Handler) http.Handler
+```
+
+`internal/tlsserve` (the certificate, the reloader, the listener that
+redirects plain HTTP) is the portal's alone.
+
+## 3. The portal
+
+### URL space
+
+| Path | |
+|---|---|
+| `/` | The portal's page (hash router): `#/apps` (the launcher), `#/account`, and for admins `#/users`, `#/tokens`, `#/updates`. Without a session it shows the login page. `?next=/squirrel/` is where to go after logging in (the fragment the browser carried over is appended). |
+| `/api/...` | The portal's API (below). |
+| `/_ui/...`, `/css/...`, `/js/...` | The shared front end and the portal's own files. |
+| `/<app>` | 308 to `/<app>/`. |
+| `/<app>/...` | Proxied to the app with the prefix removed. |
+
+### API
+
+```
+GET    /api/version                {version, date, build}                                   (public)
+GET    /api/session                {user: {id,name,color,is_admin}|null,                    (public)
+                                    users: [{id,name,color,has_password}]   (who can log in; as Squirrel had it)
+                                    first_user: bool,
+                                    apps: [{name,title,description,href,icon,up,version}]    (only when logged in; icon = SVG text)
+                                    burrow: {version, date, build}}
+POST   /api/auth/login             {user_id, password}          as in Squirrel 0.7 (same rules, limiter, argon2id)
+POST   /api/auth/first-password    {user_id, password}
+POST   /api/auth/first-user        {name, password}
+POST   /api/auth/logout
+POST   /api/auth/password          {current_password, new_password}
+GET    /api/users                  every user {id,name,color,is_virtual,is_admin,has_password}
+POST   /api/users                  admin  {name, color?, is_virtual?, is_admin?, password?}
+PATCH  /api/users/{id}             admin  partial (+ password?); anyone may PATCH their own name and color
+DELETE /api/users/{id}             admin  409 when an app's rows refer to the user
+POST   /api/users/{id}/reset-password   admin  {password?}: clears the password and sessions; the user chooses a new one at the next login
+GET    /api/tokens                 admin  [{id, app, name, created_utc, last_used_utc}]
+POST   /api/tokens                 admin  {app, name} -> {..., token}   the token is shown this once
+DELETE /api/tokens/{id}            admin
+GET    /api/updates                admin  [{name, title, running, installed, latest, state, message, checked_utc, updated_utc}]
+POST   /api/updates/check          admin  asks for a check of every component
+POST   /api/updates/{name}/install admin  {password} (the admin's own, checked again)
+GET    /api/updates/{name}/log     admin  text/plain, the last run
+```
+
+`password` on the users routes is the caller's own, required (403 when missing
+or wrong, through the login limiter) when the request makes someone an admin
+or resets an admin's password: otherwise an admin's cookie alone could mint an
+admin whose password it knows and get past the check on installing.
+
+Errors are `{"error": "message"}` with Squirrel's status codes. A request that
+changes something is refused (403) when the browser says it comes from
+another site (`Sec-Fetch-Site`, `Origin`); this covers the proxied apps too,
+so apps do not repeat it.
+
+Command line, for installers: `burrow token add -app <app> -name <name>`
+prints a new token; with `-stdin` it stores the token read from standard
+input instead (to carry an existing one over). It takes `-db` and `-schema`
+like the server (`BURROW_DATABASE_URL`, `BURROW_SCHEMA`). `burrow -version`.
+
+### Proxying `/<app>/...`
+
+1. The app must be in the registry; its socket must answer (else a 502 page
+   naming the app, or JSON for `/api/` paths).
+2. Who is asking:
+   - a session cookie: `X-Burrow-Auth: session`, `X-Burrow-User: <id>`;
+   - `Authorization: Bearer <token>` on one of the app's `TOKEN_PATHS`, the
+     token being one issued for that app: `X-Burrow-Auth: token`,
+     `X-Burrow-Token: <name>`, and the `Authorization` header is not passed on;
+   - neither: for `GET` of a page (not under `/<app>/api/`, `Accept` includes
+     `text/html`) a 303 to `/?next=<path and query>`; otherwise
+     `401 {"error": "not logged in"}` (with `WWW-Authenticate: Bearer` on token paths).
+3. A path that is not already clean, or that carries an encoded slash,
+   backslash or dot segment, is refused (400): what the portal checked must be
+   what the app sees.
+4. The request is forwarded with the prefix stripped, any `X-Burrow-*` header
+   the client sent removed, the session cookie removed from `Cookie`, and
+   `X-Forwarded-Prefix: /<app>`, `X-Forwarded-Proto`, `X-Forwarded-Host`,
+   `X-Forwarded-For` set. Responses stream (server-sent events work); request
+   bodies are not buffered or limited by the portal.
+
+The portal asks an app for `GET /api/version` straight over its socket to
+show whether it is up and what it runs.
+
+### The registry: `/etc/burrow/apps.d/<name>.conf`
+
+`KEY=VALUE` lines, `#` comments, optional double quotes; parsed, never
+executed. Read again whenever a file in the directory changes.
+
+```
+NAME=squirrel                         # must equal the file's base name
+TITLE=Squirrel
+DESCRIPTION="Personal finance"
+SOCKET=/run/squirrel/squirrel.sock
+UNIT=squirrel.service
+BINARY=/usr/local/bin/squirrel
+REPO=/home/someone/Git/squirrel       # the checkout install.sh was run from; what the updater updates
+TOKEN_PATHS="/api/v1/"                # space separated; paths within the app that take an API token
+ORDER=20                              # position in the launcher
+```
+
+`<name>.svg` beside it is the app's icon (16x16 viewBox, drawn to sit on the
+app's own colour, as the favicons are). `/etc/burrow/burrow.conf` has the
+same shape for the portal itself (`NAME=burrow`, `UNIT`, `BINARY`, `REPO`).
+
+### Sockets
+
+An app's unit has `RuntimeDirectory=<app>` (mode 0750, owned by the app's
+user and group) and listens on `/run/<app>/<app>.sock` (mode 0660). The
+`burrow` user is made a member of the app's group, so the portal, and
+nothing else, can connect. That is what makes `X-Burrow-User` trustworthy.
+
+### Updates
+
+The portal never runs anything privileged. To ask for work it creates an
+empty file `/var/lib/burrow/update/requests/<action>-<name>`, `<action>` being
+`check` or `install` and `<name>` `burrow` or an app's name. `burrow-update.path`
+(`DirectoryNotEmpty=`) starts `burrow-update.service` (root, oneshot), which
+runs `/usr/local/lib/burrow/update.sh`: for each request whose name passes the
+pattern and names a registered component, remove the file and
+
+- `check`: as the checkout's owner, `git fetch --tags`; the latest tag is the
+  highest `v*` by version order;
+- `install`: the same, then refuse a checkout with local changes; check the
+  tag out (detached); build `dist/<name>` as the checkout's owner; run the
+  repo's `deploy/install.sh dist/<name>` as root.
+
+Only the file's name is ever read. Results go to
+`update/status/<name>.json`:
+
+```json
+{"name": "squirrel", "state": "idle|checking|installing|failed",
+ "installed": "v0.8.0", "latest": "v0.8.1",
+ "checked_utc": "2026-11-30T19:02:11Z", "updated_utc": "…", "message": "…"}
+```
+
+(`installed` is the tag the checkout is at after the last install; a field
+that is not known is `""`. The portal reports a further state, `queued`, while
+a request file waits to be picked up) and the
+run's output to `update/log/<name>.log`. `requests/` is the portal's
+(`burrow:burrow`, 0700); `status/` and `log/` are root's, readable by group
+`burrow`.
+
+## 4. What an app does
+
+- Serves everything relative: `href="css/app.css"`, `fetch('api/ref')`,
+  relative ES-module imports. It works at `/` on its own port (development)
+  and under `/<app>/` behind the portal without knowing which. Pages are
+  routed by the hash.
+- Listens where `-addr` (`<APP>_ADDR`) says: `unix:/run/<app>/<app>.sock`
+  in production. No TLS, no login, no session cookie, no cross-site check of
+  its own.
+- Wraps its API in `app.Guard`. `-dev-user <name>` (`<APP>_DEV_USER`) makes
+  every request that Core user, for `make run` and the e2e tests, where
+  there is no portal.
+- Serves `GET /api/version` `{version, date, build, ...}` without an identity
+  and `GET /api/me` `{"user": {id, name, color, is_admin}}` (the identity's
+  user; 401 for a token).
+- Accepts API tokens (`Identity.Auth == "token"`) only where it means to
+  (Squirrel: `/api/v1/`), and lists those paths in `TOKEN_PATHS`.
+- Keeps its tables in its own schema, reads `Users` from Core through the
+  search path, and has foreign keys to `Users (ID)`.
+- Development and test databases are scratch databases of the app's own
+  (`squirrel_dev`, `squirrel_e2e`) holding both schemas: the app's devtool
+  creates schemas `core` and `<app>`, runs `core.Migrate` and then its own
+  migrations.
+- Its `deploy/install.sh` sources `/usr/local/lib/burrow/install-lib.sh`
+  (so Burrow is installed first) and registers the app.
+
+### `install-lib.sh`
+
+```
+log MSG / die MSG
+burrow_require_root; burrow_require_burrow     # the portal is installed (else die with what to do)
+burrow_find_go                                 # prints the go binary (PATH, then /usr/local/go/bin)
+burrow_build REPO NAME OUT                     # static build with -X main.build=<git describe>
+burrow_packages PKG...                         # apt-get install what is missing (<APP>_SKIP_PACKAGES / BURROW_SKIP_PACKAGES=1 skips)
+burrow_system_user NAME COMMENT
+burrow_db_schema NAME                          # role NAME (LOGIN, member of burrow_apps) and schema NAME owned by it, in database burrow
+burrow_install_binary SRC DST                  # copy-then-rename; the previous one is kept as DST.prev
+burrow_install_unit SRC...                     # into /etc/systemd/system, then daemon-reload
+burrow_install_env EXAMPLE DST GROUP           # keeps an existing DST; always refreshes DST.example
+burrow_register_app CONF [SVG]                 # into /etc/burrow/apps.d; adds user burrow to the app's group (restarting burrow if that is new)
+burrow_restart UNIT BINARY                     # restart, wait, and on failure put BINARY.prev back, restart, show the log and exit 1
+```
+
+## 5. The shared front end (`ui/`, served by each app under `_ui/`)
+
+Vanilla ES modules and CSS, no build step. One look for every app: the same
+theme tokens, title bar, navigation, grid tables with the pinned header
+band, form controls, popovers, menus, chips, dialogs, toasts and editable
+reference tables. An app's own files hold only what is its own.
+
+The title bar is the same everywhere, left to right: the Burrow button (a
+menu of the installed apps and "Burrow home"), the app's icon and name, its
+page navigation, the page's toolbar slot, the app's version, its Settings
+gear, and the user menu (the user's name on their colour: "Account…" which
+leads to the portal's `#/account`, and "Log out").
+
+`ui/README.md` documents the modules and the page skeleton. In outline:
+
+| File | |
+|---|---|
+| `css/tokens.css`, `css/base.css` | theme tokens (light and dark); everything shared |
+| `js/util.js` | `el`, `svg`, `toast`, `debounce`, `contrastText`, text and number helpers, per-app `localStorage` prefs |
+| `js/widgets.js` | `popover`, `menuButton`, `combo`, `multiSelect`, `modal`, ... |
+| `js/refedit.js` | editable reference tables |
+| `js/icons.js` | the icon set |
+| `js/api.js` | `makeReq(appTitle)`: the `fetch` wrapper (JSON, FormData, Blob; errors carry `status`); a 401 sends the browser to the portal's login with `next` set |
+| `js/shell.js` | the title bar, the hash router and page lifecycle, the current user (`api/me`), the app list (the portal's `../api/session`, absent in development) |
+
+The portal's own pages are built from the same files.
+
+## 6. Moving an existing app in (Squirrel 0.7 -> 0.8)
+
+Squirrel 0.7 has a database of its own (`squirrel`, tables in `public`,
+including its own `Users` and `User_Sessions`), serves HTTPS itself on 8081
+and has its own Let's Encrypt renewal. Its 0.8 `deploy/install.sh` finds that
+and runs `deploy/migrate-to-burrow.sh` once, as root, with the service
+stopped:
+
+1. Dump the old database to `/var/lib/squirrel/backups/` (and leave the old
+   database itself untouched: it is the way back).
+2. Copy it (`CREATE DATABASE ... TEMPLATE squirrel`), rename the copy's
+   `public` schema to `squirrel`, dump that schema and restore it into
+   database `burrow` owned by role `squirrel`; drop the copy.
+3. In one transaction in `burrow`: match Squirrel's users to `Core.Users` by
+   name (case-insensitively) and insert the ones Core does not have, keeping
+   colour, virtual flag and password hash (a Core user that already has a
+   password keeps it); if Core then has no admin, the lowest-numbered person
+   becomes one. Drop `FK_Accounts_Owner_ID` and `FK_User_Prefs_User_ID`,
+   rewrite `Accounts.Owner_ID` and `User_Prefs.User_ID` to the Core ids, and
+   empty Squirrel's own `Users` and `User_Sessions`.
+4. Squirrel's own migration `0015` (run by the service as role `squirrel`
+   when it starts) then does the part that is the same on a fresh database:
+   it refuses if the schema's own `Users` still has rows, drops the schema's
+   `User_Sessions`, `Users` and their trigger function (addressed through
+   `current_schema()`, never unqualified), and adds the two foreign keys
+   again, now to `Users` as the search path finds it: Core's.
+5. Carry the configuration over: a new `/etc/squirrel/squirrel.env` (the old
+   one kept as `squirrel.env.pre-burrow`) with the time zone, price URL and
+   backup directory; the old `SQUIRREL_API_TOKEN` stored as API token
+   `legacy` for app `squirrel` (`burrow token add -stdin`); the
+   `squirrel-cert` timer and units removed. Burrow's `deploy/setup-cert.sh`
+   adopts an existing `/etc/squirrel/cert.env` and its certificate.
+
+Everyone logs in again (the cookie is the portal's now), with the same
+password. Programs using `/api/v1` move from `https://host:8081` to
+`https://host/squirrel` and keep their token.
