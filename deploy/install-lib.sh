@@ -153,7 +153,7 @@ burrow_find_go() {
 burrow_build() {
     local repo=$1 name=$2 out=$3 go version built
     go=$(burrow_find_go) || die "go not found; either install Go (https://go.dev/dl) or build elsewhere with 'make dist' and pass the binary: $0 dist/$name"
-    version=$(burrow_as_owner "$repo" git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)
+    version=$(burrow_as_owner "$repo" git -C "$repo" describe --tags --match 'v*' --always --dirty 2>/dev/null || echo dev)
     built=$repo/dist/$name
     log "building $name $version with $("$go" version | cut -d' ' -f3-)"
     burrow_as_owner "$repo" mkdir -p "$repo/dist"
