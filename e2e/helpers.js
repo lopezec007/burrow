@@ -1,9 +1,14 @@
 // Shared by the tests: who is who in the run's installation, and logging in
 // without going through the login page (which 01-auth.spec.js covers).
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** The installation the running test's browser has to itself: {dir, base} (playwright.config.js). */
 export const installation = () => test.info().project.metadata;
+
+/** The version the portal under test is, as main.go has it ("v0.3.0"). */
+export const PORTAL_VERSION = `v${/\bVersion\s*=\s*"([^"]+)"/.exec(readFileSync(join(import.meta.dirname, '..', 'main.go'), 'utf8'))[1]}`;
 
 /** The first user, made by 01-auth.spec.js: an admin. */
 export const ALEX = { name: 'Alex', password: 'alex-e2e-password' };

@@ -18,7 +18,8 @@
 #   burrow_register_app CONF [SVG]    burrow_restart UNIT BINARY
 #
 # and the smaller pieces they are made of: burrow_conf_get, burrow_env_get,
-# burrow_as_owner, burrow_pg, burrow_pg_ready, burrow_valid_name.
+# burrow_as_owner, burrow_pg, burrow_pg_ready, burrow_valid_name,
+# burrow_note_installed.
 #
 # The functions use `die` for errors, so the sourcing script should run under
 # `set -euo pipefail`.
@@ -35,6 +36,7 @@ BURROW_LIB_DIR=/usr/local/lib/burrow
 BURROW_ETC=/etc/burrow
 BURROW_APPS_DIR=$BURROW_ETC/apps.d
 BURROW_UNIT_DIR=/etc/systemd/system
+BURROW_UPDATE_DIR=/var/lib/burrow/update
 
 # The private module path the apps import Burrow's library by: fetched with
 # git, not through the public module proxy.
@@ -338,12 +340,50 @@ burrow_register_app() {
     fi
 }
 
+# burrow_note_installed NAME: tell the updater that NAME (burrow or a
+# registered app) was just installed from its checkout, so that the portal's
+# Updates page does not go on showing what was true before: it asks the way
+# the portal asks, by leaving the empty file requests/installed-NAME, which
+# burrow-update.path sees (deploy/update.sh records the release tag the
+# checkout is at, then checks for a newer one). Made as the portal's user,
+# whose directory that is. Nothing when the updater is what runs this
+# installer (it writes the status itself, and holds the lock a run started
+# now would wait for), when NAME is not registered, or when the portal's
+# update directory is not there. Never fails: an install is not undone for it.
+burrow_note_installed() {
+    local name=$1 conf requests=$BURROW_UPDATE_DIR/requests
+    [[ -z "${BURROW_UPDATER:-}" ]] || return 0
+    if [[ "$name" == burrow ]]; then conf=$BURROW_ETC/burrow.conf; else conf=$BURROW_APPS_DIR/$name.conf; fi
+    [[ "$name" =~ $BURROW_NAME_RE && -f "$conf" && -d "$requests" && ! -L "$requests" ]] || return 0
+    getent passwd "$BURROW_USER" >/dev/null || return 0
+    if runuser -u "$BURROW_USER" -- touch "$requests/installed-$name" 2>/dev/null; then
+        log "asked the updater to look at $name again (what is installed, and the latest release)"
+    else
+        warn "could not leave the updater a request ($requests/installed-$name); the Updates page shows what it knew before until \"Check now\""
+    fi
+    return 0
+}
+
+# _burrow_component_of UNIT: the name of the component (burrow, or an app)
+# whose registry entry has UNIT=UNIT; nothing when there is none.
+_burrow_component_of() {
+    local unit=$1 conf
+    for conf in "$BURROW_ETC/burrow.conf" "$BURROW_APPS_DIR"/*.conf; do
+        [[ -f "$conf" && "$(burrow_conf_get "$conf" UNIT)" == "$unit" ]] || continue
+        if [[ "$conf" == "$BURROW_ETC/burrow.conf" ]]; then echo burrow; else basename "$conf" .conf; fi
+        return 0
+    done
+    return 0
+}
+
 # burrow_restart UNIT BINARY: enable and (re)start the service, give it a
 # moment to fail if it is going to, and if it did: show its log, put
 # BINARY.prev (the binary from before this install) back, start that, and
-# stop the installer with status 1.
+# stop the installer with status 1. When it runs, the updater is asked to
+# look again at the component whose registry entry names UNIT
+# (burrow_note_installed).
 burrow_restart() {
-    local unit=$1 binary=$2
+    local unit=$1 binary=$2 name
     log "reloading systemd and (re)starting ${unit%.service}"
     systemctl daemon-reload
     systemctl enable "$unit" >/dev/null
@@ -351,6 +391,8 @@ burrow_restart() {
     systemctl restart "$unit" || true
     sleep 2
     if systemctl is-active --quiet "$unit"; then
+        name=$(_burrow_component_of "$unit" 2>/dev/null) || name=""
+        [[ -z "$name" ]] || burrow_note_installed "$name" || true
         return 0
     fi
     echo "$(_burrow_script): $unit is not running; recent log:" >&2

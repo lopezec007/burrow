@@ -30,7 +30,8 @@ func TestRequest(t *testing.T) {
 	if err != nil || fi.Size() != 0 {
 		t.Fatalf("request file: %v %v", fi, err)
 	}
-	for _, bad := range [][2]string{{"remove", "squirrel"}, {Check, "../etc"}, {Install, "Squirrel"}, {Install, ""}, {Check, "a b"}} {
+	// (installed-<name> is the installers' to leave, not the portal's.)
+	for _, bad := range [][2]string{{"remove", "squirrel"}, {Installed, "squirrel"}, {Check, "../etc"}, {Install, "Squirrel"}, {Install, ""}, {Check, "a b"}} {
 		if err := d.Request(bad[0], bad[1]); err == nil {
 			t.Errorf("Request(%q, %q) should fail", bad[0], bad[1])
 		}
@@ -82,6 +83,42 @@ func TestStatus(t *testing.T) {
 	}
 	if s := d.Status("../../etc/passwd"); s.State != Idle {
 		t.Fatalf("bad name: %+v", s)
+	}
+	// What an installer run by hand leaves waits like the portal's own requests.
+	status(`{"name":"squirrel","state":"idle","installed":"v0.8.0","latest":"v0.8.0"}`)
+	if err := os.WriteFile(filepath.Join(string(d), "requests", "installed-squirrel"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := d.Status("squirrel"); s.State != Queued || s.Latest != "v0.8.0" {
+		t.Fatalf("after an install by hand: %+v", s)
+	}
+}
+
+func TestCompare(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want int
+		ok   bool
+	}{
+		{"v0.8.1", "0.8.1", 0, true},
+		{"v0.8.1", "v0.8.2", -1, true},
+		{"0.10.0", "v0.9.9", 1, true}, // by number, not as text
+		{"v1.2", "1.2.0", 0, true},
+		{"v1", "v1.0.0.1", -1, true},
+		{"v2", "v1.99.99", 1, true},
+		{"v0.3.0", "v0.2.1", 1, true},
+		{"", "v0.8.1", 0, false},
+		{"v0.8.1", "", 0, false},
+		{"v0.8.1-rc1", "v0.8.1", 0, false},
+		{"v1.2.3.4.5", "v1", 0, false},
+		{"v1..2", "v1", 0, false},
+		{"v+1", "v1", 0, false},
+		{"vv1", "v1", 0, false},
+	} {
+		got, ok := Compare(c.a, c.b)
+		if got != c.want || ok != c.ok {
+			t.Errorf("Compare(%q, %q) = %d, %v; want %d, %v", c.a, c.b, got, ok, c.want, c.ok)
+		}
 	}
 }
 

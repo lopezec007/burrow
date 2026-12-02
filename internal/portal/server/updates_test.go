@@ -50,9 +50,44 @@ func TestUpdates(t *testing.T) {
 	os.Remove(filepath.Join(e.updDir, "requests", "check-burrow"))
 	os.Remove(filepath.Join(e.updDir, "requests", "check-fake"))
 	status("fake", `{"name":"fake","state":"idle","installed":"v9.8.7","latest":"v9.9.0","checked_utc":"2026-11-30T19:02:11Z","updated_utc":"","message":""}`)
-	if rows := alice.list("GET", "/api/updates", nil); rows[1]["latest"] != "v9.9.0" || rows[1]["installed"] != "v9.8.7" || rows[1]["checked_utc"] != "2026-11-30T19:02:11Z" || rows[1]["state"] != "idle" {
+	if rows := alice.list("GET", "/api/updates", nil); rows[1]["latest"] != "v9.9.0" || rows[1]["installed"] != "v9.8.7" || rows[1]["checked_utc"] != "2026-11-30T19:02:11Z" || rows[1]["state"] != "idle" ||
+		rows[1]["update"] != "v9.9.0" || rows[1]["ahead"] != false {
 		t.Fatalf("after the check: %v", rows[1])
 	}
+
+	// What runs is compared with the latest release by version, not as
+	// text; Install is offered only for a newer one, and refused otherwise.
+	for _, c := range []struct {
+		latest, update string
+		ahead          bool
+	}{
+		{"v9.8.7", "", false},
+		{"v9.8.6", "", true},
+		{"v9.10.0", "v9.10.0", false}, // as text, "v9.10.0" < "v9.8.7"
+		{"v10.0", "v10.0", false},
+		{"", "", false},
+	} {
+		status("fake", `{"name":"fake","state":"idle","installed":"v9.8.7","latest":"`+c.latest+`"}`)
+		rows := alice.list("GET", "/api/updates", nil)
+		if rows[1]["update"] != c.update || rows[1]["ahead"] != c.ahead {
+			t.Errorf("latest %q: update %v, ahead %v; want %q, %v", c.latest, rows[1]["update"], rows[1]["ahead"], c.update, c.ahead)
+		}
+		if c.update == "" {
+			alice.must(http.StatusConflict, "POST", "/api/updates/fake/install", jmap{"password": "pw"})
+		}
+	}
+	if len(requests()) != 0 {
+		t.Fatalf("nothing newer, so nothing should have been asked for: %v", requests())
+	}
+	// What an installer run by hand leaves waits like the portal's requests.
+	if err := os.WriteFile(filepath.Join(e.updDir, "requests", "installed-fake"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rows := alice.list("GET", "/api/updates", nil); rows[1]["state"] != "queued" {
+		t.Fatalf("after an install by hand: %v", rows[1])
+	}
+	os.Remove(filepath.Join(e.updDir, "requests", "installed-fake"))
+	status("fake", `{"name":"fake","state":"idle","installed":"v9.8.7","latest":"v9.9.0","checked_utc":"2026-11-30T19:02:11Z","updated_utc":"","message":""}`)
 
 	// Installing needs the admin's password again.
 	alice.must(http.StatusUnauthorized, "POST", "/api/updates/fake/install", jmap{"password": "wrong"})
@@ -72,6 +107,8 @@ func TestUpdates(t *testing.T) {
 	status("fake", `{"name":"fake","state":"installing","installed":"v9.8.7","latest":"v9.9.0"}`)
 	alice.must(http.StatusConflict, "POST", "/api/updates/fake/install", jmap{"password": "pw"})
 	// The portal updates itself the same way.
+	alice.must(http.StatusConflict, "POST", "/api/updates/burrow/install", jmap{"password": "pw"}) // no release known yet
+	status("burrow", `{"name":"burrow","state":"idle","installed":"v0.1.0","latest":"v0.1.1"}`)
 	if code, _, _ := alice.do("POST", "/api/updates/burrow/install", jmap{"password": "pw"}); code != http.StatusAccepted {
 		t.Fatalf("install burrow: %d", code)
 	}

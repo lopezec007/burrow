@@ -52,6 +52,7 @@ main.page-login { align-items: flex-start; }
 
 /* ---------- tables of the admin's pages ---------- */
 .portal-table .state { gap: 6px; }
+.portal-table .state .state-chip { flex: 0 0 auto; } /* whole; the message beside it wraps */
 .state-chip.ok { background: var(--green-bg); border-color: transparent; color: var(--green); }
 .state-chip.new { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: transparent; color: var(--accent); font-weight: 600; }
 .state-chip.busy { background: var(--orange-bg); border-color: transparent; }

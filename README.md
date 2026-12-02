@@ -20,7 +20,7 @@ Squirrel at `https://burrow.example.com/squirrel/`, and so on.
 | **Account** (user menu, in every app) | Your own name and colour, which every app shows you by, and your password. |
 | **Users** (admins) | Everyone who can log in, and the owners that are not people (**Virtual**). They are the users of every app. |
 | **API tokens** (admins) | What another program sends instead of logging in: a token for one app, shown once. |
-| **Updates** (admins) | What the portal and each app run, the newest release of each, and buttons to check and to install. |
+| **Updates** (admins) | What the portal and each app run, the newest release of each, and buttons to check and to install a newer one. |
 
 Every app has the same title bar: the Burrow button (a menu of the apps and
 the way back here), the app's own pages, and at the far right who is logged
@@ -266,8 +266,17 @@ Packrat had no login at all), is done here once, for every app.
 
 The **Updates** page lists the portal and every registered app with the
 version it is running, the release its checkout was last installed from and
-the newest release there is. **Check now** asks the repositories;
-**Install** installs a component's newest release. A request shows as
+the newest release the last check found. **Check now** asks the
+repositories again (the page does so by itself when it opens on a check
+older than ten minutes, or older than a minute when something runs a newer
+version than that check found). **Install v0.8.2** is offered only when the
+newest release is newer than what the component runs, by version order:
+otherwise the row says *Up to date*, or *Newer than latest* ("v0.8.2 is
+newer than the latest known release (v0.8.1): check for updates", when it
+was installed by hand since the last check).
+Install fetches the tags again and installs the newest release there is
+then (v0.8.2, or a newer one tagged since the check): the checkout is put on
+that tag, built, and its `deploy/install.sh` run, as by hand. A request shows as
 *queued* until the updater picks it up, then *checking* or *installing*,
 and ends *idle* or *failed*, with the reason. A release is a git tag of the form
 `v1.2.3` (pre-release suffixes are ignored); the newest is the highest by
@@ -279,7 +288,8 @@ git tag v0.2.1 && git push origin v0.2.1
 
 **How it works.** The portal runs nothing privileged. To ask for work it
 creates an empty file `/var/lib/burrow/update/requests/<action>-<name>`
-(`check` or `install`; `burrow` or an app's name). `burrow-update.path`
+(`check` or `install`; `burrow` or an app's name; the installers leave
+`installed-<name>`, see below). `burrow-update.path`
 sees it and starts `burrow-update.service`, a root unit of its own that runs
 `/usr/local/lib/burrow/update.sh`. That script reads nothing but the names
 of the files (which it removes), drops any that is not exactly of that form
@@ -293,7 +303,13 @@ the checkout the component's registry entry names (`REPO=`, the checkout its
   checkout's owner, and the checkout's own `deploy/install.sh dist/<name>`
   as root. That is the same installer as by hand: it dumps a schema before
   migrating it, keeps the previous binary and puts it back if the new one
-  does not start.
+  does not start;
+- *installed*: what an installer leaves after every successful run, by hand
+  or not (`burrow_restart` in `install-lib.sh`, so an app's unchanged
+  `deploy/install.sh` does it too): the tag the checkout is at is recorded
+  as installed, then a check. Nothing in the checkout changes. The page is
+  then current without anyone pressing **Check now**. (The updater's own
+  installs leave none: it writes the status itself.)
 
 Because the updater is a unit of its own, an update of Burrow itself, which
 restarts the portal, runs to its end; the page carries on when the portal is
@@ -344,6 +360,15 @@ git fetch --tags && git checkout v0.2.1 && sudo deploy/install.sh
 ```
 
 (or `git pull && sudo deploy/install.sh` to install whatever the branch has).
+Either way the installer asks the updater to look again (`installed-<name>`),
+so the Updates page shows what is installed and the latest release within
+moments. Before 0.3.0 it did not: the page kept the last check's latest
+release, compared it with what ran as text, and offered to "Install" that
+older tag. Pressing it would not have installed the older tag: the updater
+fetches again and takes the newest, which was the release already running,
+so it detached the checkout from its branch onto that tag (after which
+`git pull` stops working until `git checkout main`), rebuilt it, reran the
+installer and restarted the component, for nothing.
 
 ## Backup and restore
 
@@ -526,7 +551,9 @@ in, a stand-in app installed with `install-lib.sh` and reached through the
 portal, `burrow token add`, a second `install.sh`, the updater run as
 `burrow-update.service` runs it (a check and an install asked for through
 the portal's API, against a throwaway clone owned by an ordinary user in
-which the working tree is a newer tag; then requests it must refuse), and
+which the working tree is a newer tag; then requests it must refuse), an
+install by hand of a release the last check did not see (what the Updates
+API says before and after the updater answers the installer's request), and
 `uninstall.sh` without and with `--purge`. It prints `ok` or `FAIL` per
 check and exits non-zero on any failure. `REHEARSE_PORT` moves it to another
 port.

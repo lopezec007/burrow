@@ -1,7 +1,7 @@
 // Logging in: the first user of a new installation, logging out and in,
 // and being sent to log in on the way to a page of an app.
 import { test, expect } from '@playwright/test';
-import { ALEX, logIn, userMenu, watchErrors } from '../helpers.js';
+import { ALEX, PORTAL_VERSION, logIn, userMenu, watchErrors } from '../helpers.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -38,7 +38,7 @@ test('a new installation makes its first user, who is an admin', async ({ page }
   await expect(userMenu(page)).toHaveText(ALEX.name);
   await expect(page).toHaveTitle('Apps · Burrow');
   await expect(page.locator('#nav a')).toHaveText(['Apps', 'Users', 'API tokens', 'Updates']);
-  await expect(page.locator('#app-version')).toHaveText('v0.2.0');
+  await expect(page.locator('#app-version')).toHaveText(PORTAL_VERSION);
   const tile = page.locator('.app-tile[data-app="fake"]');
   await expect(tile.locator('.app-title')).toContainText('Fake');
   await expect(tile.locator('.version')).toHaveText('v1.0.0');

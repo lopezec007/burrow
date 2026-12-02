@@ -2,7 +2,7 @@
 // a reset database, the portal, the stand-in app and a stand-in updater.
 // Everything it starts ends with it.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const DSN = process.env.BURROW_E2E_DATABASE_URL;
@@ -58,11 +58,17 @@ start(join(DIR, 'burrow'), [
 //
 // What deploy/update.sh does on a server, without doing any of it: a request
 // file is taken, the status says "checking" or "installing" for a moment, and
-// then the answer is there. The newest release of the stand-in app is always
-// v1.1.0 and of the portal the version it runs; "installing" the app writes
-// the version file it reports.
-const LATEST = { fake: 'v1.1.0', burrow: 'v0.2.0' };
-const installed = { fake: 'v1.0.0', burrow: 'v0.2.0' };
+// then the answer is there. The newest release of the stand-in app is v1.1.0
+// (or what the file fake.latest says: a test tags a new one) and of the
+// portal the version it runs; "installing" the app writes the version file
+// it reports. An "installed" request is what an installer run by hand
+// leaves: what is installed is then what the app runs, and it is checked.
+const portal = `v${/\bVersion\s*=\s*"([^"]+)"/.exec(readFileSync(join(root, 'main.go'), 'utf8'))[1]}`;
+const LATEST = { fake: 'v1.1.0', burrow: portal };
+const latestOf = (name) => {
+  try { return readFileSync(join(DIR, `${name}.latest`), 'utf8').trim() || LATEST[name]; } catch { return LATEST[name]; }
+};
+const installed = { fake: 'v1.0.0', burrow: portal };
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 const last = {};
 function status(name, patch) {
@@ -73,29 +79,35 @@ function status(name, patch) {
 }
 function handle(action, name) {
   const log = join(update, 'log', `${name}.log`);
-  if (action === 'check') {
-    writeFileSync(log, `==> checking ${name}\n`);
-    status(name, { state: 'checking', message: '' });
+  if (action === 'check' || action === 'installed') {
+    writeFileSync(log, `==> ${action} ${name}\n`);
+    const patch = {};
+    if (action === 'installed') {
+      installed[name] = name === 'fake' ? `v${existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : '1.0.0'}` : portal;
+      Object.assign(patch, { installed: installed[name], updated_utc: now(), message: `deploy/install.sh installed ${installed[name]}` });
+    }
+    status(name, { state: 'checking', message: '', ...patch });
     setTimeout(() => {
-      appendFileSync(log, `latest tag: ${LATEST[name]}\n`);
-      status(name, { state: 'idle', latest: LATEST[name], checked_utc: now() });
+      appendFileSync(log, `latest tag: ${latestOf(name)}\n`);
+      status(name, { state: 'idle', latest: latestOf(name), checked_utc: now() });
     }, 500);
     return;
   }
-  writeFileSync(log, `==> installing ${name} ${LATEST[name]}\n`);
-  status(name, { state: 'installing', latest: LATEST[name], message: '' });
+  const latest = latestOf(name);
+  writeFileSync(log, `==> installing ${name} ${latest}\n`);
+  status(name, { state: 'installing', latest, message: '' });
   setTimeout(() => {
-    if (name === 'fake') writeFileSync(versionFile, LATEST[name].slice(1));
-    installed[name] = LATEST[name];
-    appendFileSync(log, `built dist/${name}\ninstalled ${LATEST[name]}\n`);
-    status(name, { state: 'idle', installed: LATEST[name], checked_utc: now(), updated_utc: now() });
+    if (name === 'fake') writeFileSync(versionFile, latest.slice(1));
+    installed[name] = latest;
+    appendFileSync(log, `built dist/${name}\ninstalled ${latest}\n`);
+    status(name, { state: 'idle', installed: latest, checked_utc: now(), updated_utc: now(), message: `installed ${latest}` });
   }, 1200);
 }
 setInterval(() => {
   const dir = join(update, 'requests');
   if (!existsSync(dir)) return;
   for (const file of readdirSync(dir)) {
-    const m = /^(check|install)-([a-z][a-z0-9-]{0,30})$/.exec(file);
+    const m = /^(check|install|installed)-([a-z][a-z0-9-]{0,30})$/.exec(file);
     rmSync(join(dir, file), { force: true });
     if (m && (m[2] === 'burrow' || existsSync(join(apps, `${m[2]}.conf`)))) handle(m[1], m[2]);
   }

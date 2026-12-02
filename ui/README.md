@@ -198,6 +198,18 @@ with:
   must start below that reach, or the strip paints over its top edge: give
   the page's own wrapper `padding-top: calc(1px + var(--gap-overlap))`. Not
   `<main>`: the strip is inside it and moves down with its padding.
+- **What may lie over the pinned band**: nothing that ends at its frame. The
+  band (z-index 9) rests under the title bar (10), and the title bar's own
+  strip (`.topbar::after`, in the page colour) stops `--gap-overlap` short
+  of the band's top border; the rest of the gap is `main::before`'s (8),
+  which lies under the band. An edge laid exactly on the border line is
+  rounded onto it wherever a CSS pixel is not a whole number of device
+  pixels (zoom 90% or 110%, a screen scaled to 125%), and the border fades
+  or goes; it also cuts off the band's shadow above the border. So: an
+  element above the band must stop at least `--gap-overlap` short of it, and
+  anything meant to hide the rows in the gap belongs under the band, like
+  `main::before`. `e2e/tests/07-band.spec.js` checks this, at 1x, 1.1x and
+  1.25x, in both browsers.
 - **Editing in place**: `.cell-input`, `.cell-select`, `.cell-text`,
   `.invalid`.
 - **Bits**: `.chip` (`.small`, `.colored`), `.badge`, `.dot`, `kbd` /

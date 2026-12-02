@@ -52,7 +52,7 @@ export const api = {
   createToken: (app, name) => req('POST', 'api/tokens', { app, name }),
   deleteToken: (id) => req('DELETE', `api/tokens/${id}`),
 
-  // Updates: [{name, title, running, installed, latest, state, message, checked_utc, updated_utc}]
+  // Updates: [{name, title, running, installed, latest, update, ahead, state, message, checked_utc, updated_utc}]
   updates: () => req('GET', 'api/updates'),
   checkUpdates: () => req('POST', 'api/updates/check'),
   install: (name, password) => req('POST', `api/updates/${name}/install`, { password }),

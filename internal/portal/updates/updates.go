@@ -4,7 +4,9 @@
 // The portal runs nothing privileged. To ask, it creates an empty file
 // requests/<action>-<name> in the update directory (/var/lib/burrow/update),
 // <action> being "check" or "install" and <name> "burrow" or an app's name.
-// A systemd path unit sees the file and starts the updater (root,
+// (The installers leave a third kind, installed-<name>, when they are run by
+// hand: see deploy/install-lib.sh.) A systemd path unit sees the file and
+// starts the updater (root,
 // deploy/update.sh), which reads nothing but the file's name, does the work
 // and writes status/<name>.json and log/<name>.log, which this package
 // reads. The updater is a separate unit so that it survives the portal
@@ -19,12 +21,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 )
 
-// The actions that can be asked for.
+// The actions that can be asked for. Installed is the installers' own
+// (deploy/install-lib.sh): a component was just installed by hand, and the
+// updater is to record what and check again; the portal does not ask for it.
 const (
-	Check   = "check"
-	Install = "install"
+	Check     = "check"
+	Install   = "install"
+	Installed = "installed"
 )
 
 // States a component's status can be in. Queued is the portal's own: a
@@ -76,9 +83,9 @@ func (d Dir) Request(action, name string) error {
 }
 
 // pending is the action of a request for name that is still waiting ("" for
-// none); an install outranks a check.
+// none); an install outranks the others.
 func (d Dir) pending(name string) string {
-	for _, action := range []string{Install, Check} {
+	for _, action := range []string{Install, Installed, Check} {
 		if _, err := os.Lstat(filepath.Join(string(d), "requests", action+"-"+name)); err == nil {
 			return action
 		}
@@ -152,4 +159,48 @@ func (d Dir) Log(name string) (string, error) {
 		return "[...]\n" + string(data), nil
 	}
 	return string(data), nil
+}
+
+// Compare orders two versions, a release tag ("v1.2.3") or what a component
+// says it runs ("1.2.3"): one to four numbers, a missing one being 0, so
+// v1.2 is v1.2.0. It returns -1, 0 or 1 as a is older than, the same as or
+// newer than b, and false when either is not of that form.
+func Compare(a, b string) (int, bool) {
+	x, ok := parseVersion(a)
+	if !ok {
+		return 0, false
+	}
+	y, ok := parseVersion(b)
+	if !ok {
+		return 0, false
+	}
+	for i := range x {
+		switch {
+		case x[i] < y[i]:
+			return -1, true
+		case x[i] > y[i]:
+			return 1, true
+		}
+	}
+	return 0, true
+}
+
+func parseVersion(v string) ([4]uint64, bool) {
+	var out [4]uint64
+	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
+	if len(parts) > len(out) {
+		return out, false
+	}
+	for i, p := range parts {
+		// Digits only: ParseUint alone would take "+1".
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return out, false
+		}
+		n, err := strconv.ParseUint(p, 10, 64)
+		if err != nil {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }

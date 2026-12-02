@@ -21,12 +21,17 @@
 #      clone that belongs to an ordinary user, with this working tree as a
 #      newer release tag of its origin; then requests that must be refused,
 #      and an install from a checkout that is root's own;
+#   6b. an install by hand (`git pull && sudo deploy/install.sh`) of a newer
+#      release than the last check knew: what the Updates page is told
+#      before and after the request the installer leaves for the updater;
 #   7. deploy/uninstall.sh, deploy/install.sh again (nothing lost), and
 #      deploy/uninstall.sh --purge (refused while an app is registered, then
 #      not confirmed, then done).
 #
 # Each check prints "ok" or "FAIL"; the exit status is the number of failures.
 # REHEARSE_PORT (28101) is the port the portal listens on, on 127.0.0.1.
+# Installers and the updater are slow here (each install by the updater, and
+# the one by hand, builds the portal): a run takes a few minutes.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
@@ -92,6 +97,8 @@ is "/var/lib/burrow/update" "$(mode /var/lib/burrow/update)" "root:burrow 750"
 is "update/requests is the portal's" "$(mode /var/lib/burrow/update/requests)" "burrow:burrow 700"
 is "update/status is root's" "$(mode /var/lib/burrow/update/status)" "root:burrow 750"
 is "update/log is root's" "$(mode /var/lib/burrow/update/log)" "root:burrow 750"
+# On a server burrow-update.path starts the updater at once; here it waits for step 6.
+is "the installer asked the updater to look at what it installed" "$(ls -l /var/lib/burrow/update/requests | awk 'NR > 1 {print $3 ":" $4, $NF}')" "burrow:burrow installed-burrow"
 is "the certificate's key is the portal's alone" "$(mode /var/lib/burrow/tls/key.pem)" "burrow:burrow 600"
 is "database burrow belongs to role burrow" "$(pg -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'burrow'")" burrow
 is "schema core belongs to role burrow" "$(pg -d burrow -c "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'core'")" burrow
@@ -152,6 +159,7 @@ CONF
     rm -rf "$w"
 ); is "the app's installer steps (install-lib.sh) exit 0" "$?" 0
 ck "the portal answers again (it was restarted for its new group)" wait_up
+has "the app's installer asked the updater to look at the app" "$(ls /var/lib/burrow/update/requests)" '^installed-fake$'
 has "user burrow is in the app's group" "$(id -nG burrow)" '(^| )fake( |$)'
 is "the app's socket directory" "$(mode /run/fake)" "fake:fake 750"
 is "the app's socket" "$(mode /run/fake/fake.sock)" "fake:fake 660"
@@ -250,6 +258,7 @@ run_updater; is "the updater exits 0" "$?" 0
 ck "the portal answers again" wait_up
 status_is burrow "('v9.9.8', 'v9.9.8', 'idle')"
 is "the portal now runs the build of that tag" "$(curl -sk "$P/api/version" | J "d['build']")" v9.9.8
+is "an installer the updater runs leaves it no request (it writes the status itself)" "$(ls -A /var/lib/burrow/update/requests | wc -l)" 0
 is "the checkout is at the tag" "$(git -c safe.directory='*' -C /var/lib/dev/burrow describe --tags --exact-match 2>&1)" v9.9.8
 is "the build is the owner's, not root's" "$(stat -c %U /var/lib/dev/burrow/dist/burrow)" dev
 is "nothing in the checkout became root's" "$(find /var/lib/dev/burrow -user root | wc -l)" 0
@@ -286,6 +295,51 @@ run_updater; is "the updater exits 0" "$?" 0
 ck "the portal answers again" wait_up
 status_is burrow "('v9.9.9', 'v9.9.9', 'idle')"
 is "the portal now runs the build of that tag" "$(curl -sk "$P/api/version" | J "d['build']")" v9.9.9
+
+# ------------------------------------------------------------------ 6b. by hand
+step "6b. an install by hand (git pull && sudo deploy/install.sh), not through the Updates page"
+# A release whose version is its tag's, as a real one's is, on the branch the
+# checkout follows; the checkout pulled up to it, as by `git pull`.
+C=/var/lib/dev/burrow
+(
+    set -e
+    cd /var/lib/dev/work
+    runuser -u dev -- sed -i 's/^\(\s*Version\s*=\s*\)"[^"]*"/\1"9.9.10"/' main.go
+    runuser -u dev -- "${git[@]}" commit --quiet -am "9.9.10"
+    runuser -u dev -- "${git[@]}" tag v9.9.10
+    "${git[@]}" -c safe.directory='*' push --quiet /var/lib/dev/origin.git HEAD:refs/heads/main v9.9.10
+    "${git[@]}" -C "$C" fetch --quiet --tags origin
+    "${git[@]}" -C "$C" checkout --quiet -B main origin/main
+); is "the checkout is on main, at a release (v9.9.10) the last check did not see" \
+    "$(git -C "$C" symbolic-ref --short HEAD 2>&1) $(git -C "$C" describe --tags --exact-match 2>&1)" "main v9.9.10"
+echo "      (deploy/install.sh builds v9.9.10 as root: a minute or so)"
+(cd "$C" && HOME=/var/lib/roothome deploy/install.sh) >/tmp/rehearse-byhand.log 2>&1
+is "deploy/install.sh by hand exits 0" "$?" 0
+ck "the portal answers again" wait_up
+is "the portal runs what was installed by hand" "$(curl -sk "$P/api/version" | J "d['version']")" 9.9.10
+has "the installer said it asked the updater to look again" "$(cat /tmp/rehearse-byhand.log)" 'asked the updater to look at burrow again'
+is "and left it the request, as the portal's user" "$(ls -l /var/lib/burrow/update/requests | awk 'NR > 1 {print $3 ":" $4, $NF}')" "burrow:burrow installed-burrow"
+# What was shown before 0.3.0: the status is what the last check found,
+# older than what runs. The page compared the two as text and offered to
+# "Install v9.9.9" (which would have reinstalled v9.9.10, see the README).
+is "the status file is still the last check's" "$(J "(d['installed'], d['latest'])" </var/lib/burrow/update/status/burrow.json)" "('v9.9.9', 'v9.9.9')"
+row() { api GET /api/updates | J "[(c['running'], c['latest'], c['update'], c['ahead'], c['state']) for c in d if c['name'] == '$1'][0]"; }
+is "the portal: newer than the latest known, nothing to install, the updater asked" "$(row burrow)" "('v9.9.10', 'v9.9.9', '', True, 'queued')"
+is "an install asked for anyway is refused" "$(code -b "$JAR" -X POST "$P/api/updates/burrow/install" -H "Origin: $P" -H 'Content-Type: application/json' -d "{\"password\":\"$PASSWORD\"}")" 409
+is "and asks for nothing" "$(ls /var/lib/burrow/update/requests)" installed-burrow
+# What burrow-update.path does on a server as soon as the request is there.
+run_updater; is "the updater exits 0" "$?" 0
+status_is burrow "('v9.9.10', 'v9.9.10', 'idle')"
+is "the portal: up to date, nothing to install" "$(row burrow)" "('v9.9.10', 'v9.9.10', '', False, 'idle')"
+is "the status says how it got there" "$(api GET /api/updates | J "[c['message'] for c in d if c['name'] == 'burrow'][0]")" "deploy/install.sh installed v9.9.10"
+is "the updater left the checkout where it was (on main)" "$(git -C "$C" symbolic-ref --short HEAD 2>&1)" main
+is "the requests were taken" "$(ls -A /var/lib/burrow/update/requests | wc -l)" 0
+# An installer that cannot leave its request still installs.
+mv /var/lib/burrow/update/requests /var/lib/burrow/update/requests.away
+( set -euo pipefail; . /usr/local/lib/burrow/install-lib.sh; burrow_restart burrow.service /usr/local/bin/burrow ) >/tmp/rehearse-norequest.log 2>&1
+is "burrow_restart without the update directory exits 0" "$?" 0
+mv /var/lib/burrow/update/requests.away /var/lib/burrow/update/requests
+ck "the portal answers again" wait_up
 
 # ------------------------------------------------------------------ 7. uninstall
 step "7. deploy/uninstall.sh, install again, and --purge"

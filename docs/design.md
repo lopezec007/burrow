@@ -190,9 +190,9 @@ POST   /api/users/{id}/reset-password   admin  {password?}: clears the password 
 GET    /api/tokens                 admin  [{id, app, name, created_utc, last_used_utc}]
 POST   /api/tokens                 admin  {app, name} -> {..., token}   the token is shown this once
 DELETE /api/tokens/{id}            admin
-GET    /api/updates                admin  [{name, title, running, installed, latest, state, message, checked_utc, updated_utc}]
+GET    /api/updates                admin  [{name, title, running, installed, latest, update, ahead, state, message, checked_utc, updated_utc}]
 POST   /api/updates/check          admin  asks for a check of every component
-POST   /api/updates/{name}/install admin  {password} (the admin's own, checked again)
+POST   /api/updates/{name}/install admin  {password} (the admin's own, checked again); 409 when update is ""
 GET    /api/updates/{name}/log     admin  text/plain, the last run
 ```
 
@@ -267,7 +267,9 @@ nothing else, can connect. That is what makes `X-Burrow-User` trustworthy.
 
 The portal never runs anything privileged. To ask for work it creates an
 empty file `/var/lib/burrow/update/requests/<action>-<name>`, `<action>` being
-`check` or `install` and `<name>` `burrow` or an app's name. `burrow-update.path`
+`check` or `install` and `<name>` `burrow` or an app's name. The installers
+leave a third, `installed`, after every successful run (`burrow_restart`).
+`burrow-update.path`
 (`DirectoryNotEmpty=`) starts `burrow-update.service` (root, oneshot), which
 runs `/usr/local/lib/burrow/update.sh`: for each request whose name passes the
 pattern and names a registered component, remove the file and
@@ -276,7 +278,13 @@ pattern and names a registered component, remove the file and
   highest `v*` by version order;
 - `install`: the same, then refuse a checkout with local changes; check the
   tag out (detached); build `dist/<name>` as the checkout's owner; run the
-  repo's `deploy/install.sh dist/<name>` as root.
+  repo's `deploy/install.sh dist/<name>` as root (with `BURROW_UPDATER=1`,
+  so that it leaves no `installed` request of its own);
+- `installed`: record the release tag the checkout is at as installed (`""`
+  when it is at none), with the time and "deploy/install.sh installed
+  <git describe>" as the message; then a check. Nothing in the checkout
+  changes. For one component, `install` wins over `installed`, and that over
+  `check`.
 
 Only the file's name is ever read. Results go to
 `update/status/<name>.json`:
@@ -287,12 +295,24 @@ Only the file's name is ever read. Results go to
  "checked_utc": "2026-11-30T19:02:11Z", "updated_utc": "…", "message": "…"}
 ```
 
-(`installed` is the tag the checkout is at after the last install; a field
-that is not known is `""`. The portal reports a further state, `queued`, while
-a request file waits to be picked up) and the
+(`installed` is the tag the checkout is at after the last install, by the
+updater or by hand; a field that is not known is `""`. The portal reports a
+further state, `queued`, while a request file waits to be picked up) and the
 run's output to `update/log/<name>.log`. `requests/` is the portal's
-(`burrow:burrow`, 0700); `status/` and `log/` are root's, readable by group
-`burrow`.
+(`burrow:burrow`, 0700; the installers write there as user `burrow`);
+`status/` and `log/` are root's, readable by group `burrow`.
+
+What runs (`running`, from the component's `/api/version`) is the truth;
+`latest` is only as fresh as the last check. The portal compares them by
+version (`updates.Compare`: numeric parts, not text, so v0.10.0 > v0.9.9):
+`update` is `latest` when it is newer than what runs, or when nothing answers
+or the version cannot be compared, and `""` otherwise; `ahead` is true when
+what runs is newer than `latest`. The page offers Install only for `update`
+("Install v0.8.2"), and the API refuses an install without one (409), since
+the updater would install the newest tag whatever the page showed: possibly
+the very release already running. The page asks for a check by itself when
+it opens on a check older than ten minutes (one minute when a row is
+`ahead`), once per visit and never while a request is under way.
 
 ## 4. What an app does
 
@@ -339,7 +359,10 @@ burrow_install_binary SRC DST                  # copy-then-rename; the previous 
 burrow_install_unit SRC...                     # into /etc/systemd/system, then daemon-reload
 burrow_install_env EXAMPLE DST GROUP           # keeps an existing DST; always refreshes DST.example
 burrow_register_app CONF [SVG]                 # into /etc/burrow/apps.d; adds user burrow to the app's group (restarting burrow if that is new)
-burrow_restart UNIT BINARY                     # restart, wait, and on failure put BINARY.prev back, restart, show the log and exit 1
+burrow_restart UNIT BINARY                     # restart, wait, and on failure put BINARY.prev back, restart, show the log and exit 1;
+                                               # on success, burrow_note_installed for the component whose registry entry has UNIT=UNIT
+burrow_note_installed NAME                     # leave the updater installed-NAME (as user burrow), so the Updates page is current;
+                                               # nothing under the updater (BURROW_UPDATER=1); never fails the install
 ```
 
 ## 5. The shared front end (`ui/`, served by each app under `_ui/`)

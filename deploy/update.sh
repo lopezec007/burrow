@@ -11,7 +11,9 @@
 #   /var/lib/burrow/update/requests/<action>-<name>
 #
 # <action> being "check" or "install" and <name> "burrow" or a registered
-# app's name. That directory is the portal's, so everything in it is treated
+# app's name; a third action, "installed", is left by the installers
+# themselves (install-lib.sh, burrow_restart) when they are run by hand.
+# That directory is the portal's, so everything in it is treated
 # as hostile: only the entries' NAMES are read, each is removed without being
 # opened or followed, and a name that is not exactly of that form, or does
 # not name the portal or an app with an /etc/burrow/apps.d/<name>.conf, is
@@ -26,6 +28,11 @@
 #             owner, and run the checkout's deploy/install.sh dist/<name> as
 #             root: the same installer as by hand, which keeps the previous
 #             binary and puts it back if the new one does not start.
+#   installed the installer was run from the checkout (by hand: `git pull &&
+#             sudo deploy/install.sh`): what is installed is now the release
+#             tag the checkout is at ("" when it is between releases); then
+#             a check, so that what the portal shows is not what was true
+#             before.
 #
 # git and the compiler never run as root; the installer does, as it always
 # has. So whoever can push a tag to the repository can run code as root here,
@@ -38,10 +45,12 @@
 #                                               ("" where not known; written beside and renamed into place)
 #   /var/lib/burrow/update/log/<name>.log       everything the last run printed
 #
-# "installed" is the tag the checkout was at after the last install done here
-# (or, before any, the tag it is exactly at); a check keeps it. One run at a
-# time (flock). An install of Burrow itself restarts the portal; this script
-# is its own service, so it finishes and writes its status regardless.
+# "installed" is the tag the checkout was at after the last install, done here
+# or by hand (or, before any, the tag it is exactly at); a check keeps it. One
+# run at a time (flock). An installer run from here is told so (BURROW_UPDATER
+# in its environment) and leaves no "installed" request: this script writes
+# the status itself. An install of Burrow itself restarts the portal; this
+# script is its own service, so it finishes and writes its status regardless.
 #
 # Testing without root: BURROW_UPDATE_TEST_ROOT=/some/dir makes every path
 # above relative to that directory and runs everything as the current user.
@@ -66,7 +75,7 @@ APPS_DIR=$ROOT/etc/burrow/apps.d
 PORTAL_CONF=$ROOT/etc/burrow/burrow.conf
 LOCK=${ROOT:-/run}/burrow-update.lock
 
-REQUEST_RE='^(check|install)-([a-z][a-z0-9-]{0,30})$'
+REQUEST_RE='^(check|install|installed)-([a-z][a-z0-9-]{0,30})$'
 # Release tags: v1, v1.2, v1.2.3 (no pre-release suffixes).
 TAG_RE='^v[0-9]+(\.[0-9]+){0,3}$'
 TIME_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
@@ -130,7 +139,8 @@ g() {
 }
 
 # do_request ACTION NAME CONF: the work, in a subshell whose output is the
-# log. Leaves what it found in $WORK/{latest,installed,updated,message}.
+# log. Leaves what it found in $WORK/{latest,installed,updated,message}
+# (installed: when the file exists, even empty).
 do_request() {
     local action=$1 name=$2 conf=$3 latest head_tag prev_installed=$4
     echo "=== $(now_utc) $action $name"
@@ -139,6 +149,17 @@ do_request() {
     [[ "$REPO" == /* && -d "$REPO" ]] || fail "the checkout $REPO (REPO in $conf) does not exist; re-run the installer from where the checkout is now"
     echo "checkout: $REPO (owner $(stat -c %U "$REPO"))"
     g rev-parse --git-dir >/dev/null 2>&1 || fail "$REPO is not a git checkout"
+
+    if [[ "$action" == installed ]]; then
+        # Recorded before the fetch, which may fail: this much is known here.
+        head_tag=$(g describe --tags --exact-match --match 'v*' HEAD 2>/dev/null || true)
+        [[ "$head_tag" =~ $TAG_RE ]] || head_tag=""
+        prev_installed=$head_tag
+        printf '%s' "$head_tag" >"$WORK/installed"
+        : >"$WORK/updated"
+        printf '%s' "deploy/install.sh installed $(g describe --tags --match 'v*' --always HEAD 2>/dev/null || echo "the checkout")" >"$WORK/message"
+        echo "deploy/install.sh was run from the checkout, at ${head_tag:-$(g describe --tags --always 2>/dev/null || echo "?") (not a release tag)}"
+    fi
 
     echo "--- git fetch --tags"
     g fetch --tags --quiet origin || fail "git fetch failed in $REPO: can its owner ($(stat -c %U "$REPO")) reach the remote without being asked for a password or passphrase?"
@@ -171,7 +192,7 @@ do_request() {
 
     [[ -f "$REPO/deploy/install.sh" ]] || fail "$REPO has no deploy/install.sh"
     echo "--- deploy/install.sh dist/$name"
-    ( cd "$REPO" && bash "$REPO/deploy/install.sh" "$REPO/dist/$name" ) \
+    ( cd "$REPO" && BURROW_UPDATER=1 bash "$REPO/deploy/install.sh" "$REPO/dist/$name" ) \
         || fail "deploy/install.sh of $name $latest failed (the log has its output); what was running before is still installed, or was put back"
     printf '%s' "$latest" >"$WORK/installed"
     : >"$WORK/updated"
@@ -204,7 +225,7 @@ run_request() {
 
     # The fetch succeeded when it got as far as naming the latest tag.
     if [[ -s "$WORK/latest" ]]; then latest=$(<"$WORK/latest"); checked=$(now_utc); fi
-    [[ ! -s "$WORK/installed" ]] || installed=$(<"$WORK/installed")
+    [[ ! -e "$WORK/installed" ]] || installed=$(<"$WORK/installed")
     [[ ! -e "$WORK/updated" ]] || updated=$(now_utc)
     message=""
     [[ ! -s "$WORK/message" ]] || message=$(<"$WORK/message")
@@ -252,9 +273,12 @@ main() {
             echo "ignoring $action for '$comp': not a registered component" >&2
             continue
         fi
-        # An install includes the check.
+        # An install includes the check, and so does "installed".
         if [[ -z "${want[$comp]:-}" ]]; then comps+=("$comp"); fi
-        if [[ "${want[$comp]:-}" != install ]]; then want[$comp]=$action; fi
+        case "${want[$comp]:-}:$action" in
+            install:*|installed:check) ;;
+            *) want[$comp]=$action ;;
+        esac
     done
 
     # The portal first: an app's new installer may need the new install-lib.sh.
