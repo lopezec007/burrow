@@ -1,0 +1,333 @@
+#!/usr/bin/env bash
+# Rehearsal of the portal's own installers (see rehearse.sh): everything
+# deploy/ does to a machine, done as root in a throwaway namespace, with a
+# check after each step.
+#
+# Usage:
+#   deploy/rehearse/portal.sh            # builds the portal and a stand-in app, then goes in
+#   make rehearse                        # the same
+#
+# What it does, in the namespace:
+#   1. deploy/install.sh on a new machine, with /etc/burrow/burrow.env made
+#      beforehand (a port of its own, no port 80);
+#   2. the first user, logging in, a wrong password;
+#   3. a stand-in app (e2e/fakeapp) installed the way an app's installer does
+#      it, with install-lib.sh: its user, role and schema, its unit and unix
+#      socket, burrow_register_app; then reached through the portal;
+#   4. `burrow token add`, and the token on the app's token paths only;
+#   5. deploy/install.sh a second time (the upgrade);
+#   6. the updater, as burrow-update.service runs it: the portal is asked,
+#      through its API, to check and to install; the checkout is a throwaway
+#      clone that belongs to an ordinary user, with this working tree as a
+#      newer release tag of its origin; then requests that must be refused,
+#      and an install from a checkout that is root's own;
+#   7. deploy/uninstall.sh, deploy/install.sh again (nothing lost), and
+#      deploy/uninstall.sh --purge (refused while an app is registered, then
+#      not confirmed, then done).
+#
+# Each check prints "ok" or "FAIL"; the exit status is the number of failures.
+# REHEARSE_PORT (28101) is the port the portal listens on, on 127.0.0.1.
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+
+if [[ -z "${REHEARSAL:-}" ]]; then
+    # Outside: build once (the installers are given the binary, so two
+    # rehearsals at once do not both build into dist/), then go in.
+    go=$(command -v go || echo /usr/local/go/bin/go)
+    out=$(mktemp -d)
+    trap 'rm -rf "$out"' EXIT
+    echo "### building the portal and the stand-in app"
+    (cd "$REPO" && CGO_ENABLED=0 "$go" build -ldflags "-X main.build=rehearsal" -o "$out/burrow" . \
+        && CGO_ENABLED=0 "$go" build -o "$out/fakeapp" ./e2e/fakeapp) || exit 1
+    "$HERE/rehearse.sh" "${BASH_SOURCE[0]}" "$out/burrow" "$out/fakeapp"
+    exit $?
+fi
+
+BIN=${1:?portal.sh: the portal binary}
+FAKE=${2:?portal.sh: the stand-in app binary}
+PORT=${REHEARSE_PORT:-28101}
+P=https://127.0.0.1:$PORT
+JAR=$(mktemp)
+PASSWORD='rehearsal-password'
+FAILS=0
+
+step() { echo; echo "################ $*"; }
+# ck LABEL CMD...: the command must succeed.
+ck() {
+    local label=$1 out; shift
+    if out=$("$@" 2>&1); then echo "ok    $label"; else echo "FAIL  $label${out:+: $(tail -n 3 <<<"$out")}"; FAILS=$((FAILS + 1)); fi
+}
+# is LABEL GOT WANT
+is() { if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1: got '$2', wanted '$3'"; FAILS=$((FAILS + 1)); fi; }
+# has LABEL TEXT PATTERN (grep -E)
+has() { if grep -Eq -- "$3" <<<"$2"; then echo "ok    $1"; else echo "FAIL  $1: no '$3' in: $(tail -n 3 <<<"$2")"; FAILS=$((FAILS + 1)); fi; }
+pg() { runuser -u postgres -- psql -XtA "$@"; }
+J() { python3 -c 'import sys, json; d = json.load(sys.stdin); print(eval(sys.argv[1]))' "$1" 2>/dev/null; }
+api() { # api METHOD PATH [JSON]: as the logged-in browser
+    local method=$1 path=$2 body=${3:-}
+    curl -sk -b "$JAR" -c "$JAR" -X "$method" "$P$path" -H "Origin: $P" \
+        ${body:+-H 'Content-Type: application/json' -d "$body"}
+}
+code() { curl -sk -o /dev/null -w '%{http_code}' "$@"; }
+mode() { stat -c '%U:%G %a' "$1" 2>/dev/null; }
+wait_up() { local _; for _ in $(seq 40); do curl -sk -m 2 "$P/api/version" >/dev/null && return 0; sleep 0.25; done; return 1; }
+
+# ------------------------------------------------------------------ 1. install
+step "1. deploy/install.sh on a new machine, the port chosen beforehand"
+install -D -m 0640 "$REPO/deploy/burrow.env.example" /etc/burrow/burrow.env
+printf 'BURROW_ADDR=127.0.0.1:%s\nBURROW_HTTP_ADDR=off\n' "$PORT" >>/etc/burrow/burrow.env
+envsum=$(sha256sum </etc/burrow/burrow.env)
+cd "$REPO" && deploy/install.sh "$BIN"; rc=$?
+is "install.sh exits 0" "$rc" 0
+if [[ $rc != 0 ]]; then journalctl -u burrow -n 30; exit 1; fi
+ck "burrow.service is running" systemctl is-active burrow
+ck "burrow-update.path is enabled and watching" bash -c 'systemctl is-enabled burrow-update.path && systemctl is-active burrow-update.path'
+ck "the portal answers on its port" wait_up
+is "what it says it runs" "$(curl -sk "$P/api/version" | J "d['build']")" rehearsal
+is "/etc/burrow/burrow.env was kept as made" "$(sha256sum </etc/burrow/burrow.env)" "$envsum"
+is "the portal's unit runs as" "$(ps -o user= -p "$(cat /run/fake-systemd/pid/burrow.service)" | tr -d ' ')" burrow
+is "/var/lib/burrow" "$(mode /var/lib/burrow)" "root:burrow 750"
+is "/var/lib/burrow/update" "$(mode /var/lib/burrow/update)" "root:burrow 750"
+is "update/requests is the portal's" "$(mode /var/lib/burrow/update/requests)" "burrow:burrow 700"
+is "update/status is root's" "$(mode /var/lib/burrow/update/status)" "root:burrow 750"
+is "update/log is root's" "$(mode /var/lib/burrow/update/log)" "root:burrow 750"
+is "the certificate's key is the portal's alone" "$(mode /var/lib/burrow/tls/key.pem)" "burrow:burrow 600"
+is "database burrow belongs to role burrow" "$(pg -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'burrow'")" burrow
+is "schema core belongs to role burrow" "$(pg -d burrow -c "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'core'")" burrow
+is "burrow_apps may read the users' names, and not their passwords" \
+    "$(pg -d burrow -c "SELECT has_column_privilege('burrow_apps', 'core.users', 'name', 'SELECT') || '/' || has_column_privilege('burrow_apps', 'core.users', 'password_hash', 'SELECT')")" "true/false"
+
+# ------------------------------------------------------------------ 2. users
+step "2. the first user, and logging in"
+is "a new installation asks for its first user" "$(curl -sk "$P/api/session" | J "d['first_user']")" True
+is "first-user makes an admin" "$(api POST /api/auth/first-user "{\"name\":\"Robin\",\"password\":\"$PASSWORD\"}" | J "d['user']['is_admin']")" True
+api POST /api/auth/logout >/dev/null
+is "logged out" "$(api GET /api/session | J "d['user']")" None
+uid=$(curl -sk "$P/api/session" | J "d['users'][0]['id']")
+is "a wrong password is refused" "$(code -X POST "$P/api/auth/login" -H "Origin: $P" -H 'Content-Type: application/json' -d "{\"user_id\":$uid,\"password\":\"nope\"}")" 401
+is "the right one logs in" "$(api POST /api/auth/login "{\"user_id\":$uid,\"password\":\"$PASSWORD\"}" | J "d['user']['name']")" Robin
+has "the session cookie is the portal's, for https only" "$(cat "$JAR")" '#HttpOnly_127\.0\.0\.1.*TRUE.*__Host-burrow-session'
+is "a request from another site is refused" "$(code -b "$JAR" -X POST "$P/api/auth/logout" -H 'Origin: https://elsewhere.example')" 403
+
+# ------------------------------------------------------------------ 3. an app
+step "3. an app, installed the way its installer would"
+(
+    set -euo pipefail
+    . /usr/local/lib/burrow/install-lib.sh
+    burrow_require_root
+    burrow_require_burrow
+    burrow_system_user fake "stand-in app"
+    burrow_db_schema fake
+    burrow_install_binary "$FAKE" /usr/local/bin/fakeapp
+    w=$(mktemp -d)
+    cat >"$w/fake.service" <<'UNIT'
+[Unit]
+Description=Stand-in app
+[Service]
+Type=simple
+User=fake
+Group=fake
+ExecStart=/usr/local/bin/fakeapp -addr unix:/run/fake/fake.sock -db postgres:///burrow?host=/var/run/postgresql
+RuntimeDirectory=fake
+RuntimeDirectoryMode=0750
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
+    cat >"$w/fake.conf" <<'CONF'
+NAME=fake
+TITLE=Fake
+DESCRIPTION="A stand-in app"
+SOCKET=/run/fake/fake.sock
+UNIT=fake.service
+BINARY=/usr/local/bin/fakeapp
+TOKEN_PATHS="/api/v1/"
+ORDER=10
+CONF
+    echo "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='#2a7f7a'/></svg>" >"$w/fake.svg"
+    burrow_install_unit "$w/fake.service"
+    burrow_register_app "$w/fake.conf" "$w/fake.svg"
+    burrow_restart fake.service /usr/local/bin/fakeapp
+    rm -rf "$w"
+); is "the app's installer steps (install-lib.sh) exit 0" "$?" 0
+ck "the portal answers again (it was restarted for its new group)" wait_up
+has "user burrow is in the app's group" "$(id -nG burrow)" '(^| )fake( |$)'
+is "the app's socket directory" "$(mode /run/fake)" "fake:fake 750"
+is "the app's socket" "$(mode /run/fake/fake.sock)" "fake:fake 660"
+has "role fake is a member of burrow_apps" "$(pg -c "SELECT pg_has_role('fake', 'burrow_apps', 'MEMBER')")" '^t$'
+is "role fake's search path in database burrow" "$(pg -c "SELECT setconfig FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole WHERE r.rolname = 'fake'")" "{\"search_path=fake, core\"}"
+up=""; for _ in $(seq 30); do up=$(api GET /api/session | J "[a['up'] for a in d['apps'] if a['name'] == 'fake']"); [[ $up == "[True]" ]] && break; sleep 0.3; done
+is "the launcher lists the app, and it answers" "$up" "[True]"
+is "the app is told who is asking" "$(api GET /fake/api/whoami | J "(d['auth'], d['user_id'], d['prefix'], d['proto'])")" "('session', $uid, '/fake', 'https')"
+is "the app reads the user from Core, as its own role" "$(api GET /fake/api/me | J "d['user']['name']")" Robin
+is "a forged identity is not passed on" "$(code "$P/fake/api/whoami" -H 'X-Burrow-Auth: session' -H "X-Burrow-User: $uid")" 401
+is "without a session, a page leads to the login" "$(code "$P/fake/" -H 'Accept: text/html')" 303
+is "the socket is closed to everyone else" "$(runuser -u postgres -- curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/fake/fake.sock http://x/api/whoami -H 'X-Burrow-Auth: session' -H "X-Burrow-User: $uid" 2>/dev/null)" 000
+
+# ------------------------------------------------------------------ 4. tokens
+step "4. burrow token add"
+token=$(runuser -u burrow -- /usr/local/bin/burrow token add -app fake -name rehearsal 2>&1 | tail -n 1)
+ck "a token is printed" test "${#token}" -ge 30
+is "the token works on the app's token path" "$(curl -sk "$P/fake/api/v1/ping" -H "Authorization: Bearer $token" | J "(d['auth'], d['token'], d['authorization'])")" "('token', 'rehearsal', '')"
+is "and nowhere else in the app" "$(code "$P/fake/api/whoami" -H "Authorization: Bearer $token")" 401
+is "nor on the portal's own API" "$(code "$P/api/users" -H "Authorization: Bearer $token")" 401
+ck "a token carried over on standard input is stored" bash -c "printf 'carried-over-token-0123456789abcdef' | runuser -u burrow -- /usr/local/bin/burrow token add -app fake -name legacy -stdin"
+is "and works" "$(code "$P/fake/api/v1/ping" -H 'Authorization: Bearer carried-over-token-0123456789abcdef')" 200
+ck "a second token of the same name is refused" bash -c "! runuser -u burrow -- /usr/local/bin/burrow token add -app fake -name legacy"
+is "the tokens page lists both" "$(api GET /api/tokens | J "sorted(t['name'] for t in d)")" "['legacy', 'rehearsal']"
+
+# ------------------------------------------------------------------ 5. upgrade
+step "5. deploy/install.sh again: the upgrade"
+cp "$BIN" "$BIN.2" && printf '\n' >>"$BIN.2"   # another binary, so there is a previous one to keep
+cd "$REPO" && deploy/install.sh "$BIN.2" >/tmp/rehearse-again.log 2>&1
+is "install.sh exits 0 the second time" "$?" 0
+ck "the portal answers" wait_up
+ck "the binary from before is kept" test -x /usr/local/bin/burrow.prev
+is "burrow.env was not touched" "$(sha256sum </etc/burrow/burrow.env)" "$envsum"
+is "still logged in (sessions are in the database)" "$(api GET /api/session | J "d['user']['name']")" Robin
+has "the registry survived" "$(api GET /api/session | J "[a['name'] for a in d['apps']]")" fake
+has "the installer said what it kept" "$(cat /tmp/rehearse-again.log)" 'keeping existing /etc/burrow/burrow.env'
+
+# ------------------------------------------------------------------ 6. updates
+step "6. the updater, asked by the portal and run as burrow-update.service"
+# A checkout that belongs to an ordinary user, as on a server, at the first
+# release of an origin in which this working tree is a later one.
+useradd --create-home --home-dir /var/lib/dev --shell /bin/bash dev
+git=(git -c user.name=rehearsal -c user.email=rehearsal@localhost -c advice.detachedHead=false -c init.defaultBranch=main)
+(
+    set -e
+    "${git[@]}" clone --quiet "$REPO" /var/lib/dev/work
+    cd /var/lib/dev/work
+    first=$("${git[@]}" tag -l 'v*' --sort=v:refname | head -n 1)
+    echo "$first" >/var/lib/dev/first-tag
+    # The working tree as it is now, uncommitted changes and new files included.
+    "${git[@]}" rm -r --quiet --cached . >/dev/null
+    find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    (cd "$REPO" && git ls-files -co --exclude-standard -z \
+        | while IFS= read -r -d '' f; do [[ -e $f || -L $f ]] && printf '%s\0' "$f"; done \
+        | tar --null -T - -cf -) | tar -xf - -C /var/lib/dev/work
+    "${git[@]}" add -A
+    "${git[@]}" commit --quiet -m "the working tree" --allow-empty
+    "${git[@]}" tag v9.9.8
+    "${git[@]}" clone --quiet --bare /var/lib/dev/work /var/lib/dev/origin.git
+    "${git[@]}" clone --quiet /var/lib/dev/origin.git /var/lib/dev/burrow
+    "${git[@]}" -C /var/lib/dev/burrow checkout --quiet --detach "$first"
+    # The modules the build needs, from this machine's cache when it has them
+    # (the updater's build then needs no network); otherwise go fetches them.
+    go=$(command -v go || echo /usr/local/go/bin/go)
+    have=$("$go" env GOMODCACHE)/cache/download
+    GOMODCACHE=/var/lib/dev/go/pkg/mod GOPROXY="file://$have" GOSUMDB=off GOFLAGS= "$go" mod download >/dev/null 2>&1 \
+        || echo "(the module cache was not filled from this machine's: the build will fetch)"
+    chown -R dev:dev /var/lib/dev
+); is "a checkout owned by an ordinary user, with a newer release upstream" "$?" 0
+FIRST=$(cat /var/lib/dev/first-tag 2>/dev/null)
+sed -i 's|^REPO=.*|REPO=/var/lib/dev/burrow|' /etc/burrow/burrow.conf
+
+run_updater() { systemctl start burrow-update.service; }
+status() { api GET /api/updates | J "[(c['installed'], c['latest'], c['state']) for c in d if c['name'] == '$1'][0]"; }
+# status_is NAME WANT: and when it is something else, what the updater said.
+status_is() {
+    local got; got=$(status "$1")
+    is "$1: installed, latest, state" "$got" "$2"
+    [[ "$got" == "$2" ]] || { tail -n 15 "/var/lib/burrow/update/log/$1.log" 2>/dev/null | sed 's/^/      | /'; }
+}
+
+is "asking for a check is accepted" "$(code -b "$JAR" -X POST "$P/api/updates/check" -H "Origin: $P")" 202
+has "the portal left its requests, as its own user" "$(ls -l /var/lib/burrow/update/requests)" 'burrow burrow .* check-burrow'
+run_updater; is "the updater exits 0" "$?" 0
+is "the requests were taken" "$(ls /var/lib/burrow/update/requests | wc -l)" 0
+status_is burrow "('$FIRST', 'v9.9.8', 'idle')"
+is "the status file is root's, readable by the portal" "$(mode /var/lib/burrow/update/status/burrow.json)" "root:burrow 640"
+has "the app has no checkout: its check fails, and says why" "$(api GET /api/updates | J "[c['message'] for c in d if c['name'] == 'fake'][0]")" 'REPO'
+has "git ran as the checkout's owner" "$(stat -c %U /var/lib/dev/burrow/.git/FETCH_HEAD)" '^dev$'
+
+is "installing needs the admin's password" "$(code -b "$JAR" -X POST "$P/api/updates/burrow/install" -H "Origin: $P" -H 'Content-Type: application/json' -d '{"password":"nope"}')" 401
+is "nothing was asked for" "$(ls /var/lib/burrow/update/requests | wc -l)" 0
+is "with it, the install is accepted" "$(code -b "$JAR" -X POST "$P/api/updates/burrow/install" -H "Origin: $P" -H 'Content-Type: application/json' -d "{\"password\":\"$PASSWORD\"}")" 202
+echo "      (building v9.9.8 as user dev: a minute or so)"
+run_updater; is "the updater exits 0" "$?" 0
+ck "the portal answers again" wait_up
+status_is burrow "('v9.9.8', 'v9.9.8', 'idle')"
+is "the portal now runs the build of that tag" "$(curl -sk "$P/api/version" | J "d['build']")" v9.9.8
+is "the checkout is at the tag" "$(git -c safe.directory='*' -C /var/lib/dev/burrow describe --tags --exact-match 2>&1)" v9.9.8
+is "the build is the owner's, not root's" "$(stat -c %U /var/lib/dev/burrow/dist/burrow)" dev
+is "nothing in the checkout became root's" "$(find /var/lib/dev/burrow -user root | wc -l)" 0
+has "the log can be read through the portal" "$(api GET /api/updates/burrow/log)" 'burrow is at v9\.9\.8'
+is "still logged in after the portal replaced itself" "$(api GET /api/session | J "d['user']['name']")" Robin
+is "the registry file names the checkout" "$(. /usr/local/lib/burrow/install-lib.sh; burrow_conf_get /etc/burrow/burrow.conf REPO)" /var/lib/dev/burrow
+is "installing again finds nothing to do" "$(code -b "$JAR" -X POST "$P/api/updates/burrow/install" -H "Origin: $P" -H 'Content-Type: application/json' -d "{\"password\":\"$PASSWORD\"}"; run_updater; api GET /api/updates | J "[c['message'] for c in d if c['name'] == 'burrow'][0]")" "202already at v9.9.8"
+
+# What the updater must not do.
+runuser -u dev -- "${git[@]}" -C /var/lib/dev/work commit --quiet --allow-empty -m "the next release" \
+    && runuser -u dev -- git -C /var/lib/dev/work tag v9.9.9 && runuser -u dev -- git -C /var/lib/dev/work push --quiet /var/lib/dev/origin.git v9.9.9
+runuser -u dev -- sh -c 'echo "# a local change" >>/var/lib/dev/burrow/Makefile'
+runuser -u burrow -- touch /var/lib/burrow/update/requests/install-burrow /var/lib/burrow/update/requests/install-nosuch \
+    /var/lib/burrow/update/requests/'check-BAD NAME' /var/lib/burrow/update/requests/bogus
+runuser -u burrow -- mkdir /var/lib/burrow/update/requests/install-fake.d
+runuser -u burrow -- ln -s /etc/passwd /var/lib/burrow/update/requests/check-link
+run_updater
+is "every request is removed, whatever it was" "$(ls -A /var/lib/burrow/update/requests | wc -l)" 0
+ck "a link among the requests was not followed" test -s /etc/passwd
+has "a checkout with local changes is not installed over" "$(api GET /api/updates | J "[(c['state'], c['message']) for c in d if c['name'] == 'burrow'][0]")" "failed.*local changes"
+is "and the portal still runs what it ran" "$(curl -sk "$P/api/version" | J "d['build']")" v9.9.8
+ck "no status was written for a name that is not registered" bash -c '! ls /var/lib/burrow/update/status | grep -Ev "^(burrow|fake)\.json$"'
+
+# A checkout that is root's own (cloned with sudo). The service has no HOME
+# then, and nobody to become who has one. Root's home is moved into the
+# scratch for it (the machine's /root is not this root's to write to), with
+# the caches the first build left.
+runuser -u dev -- git -C /var/lib/dev/burrow checkout --quiet -- Makefile
+mkdir -p /var/lib/roothome && cp -a /var/lib/dev/go /var/lib/roothome/ && cp -a /var/lib/dev/.cache /var/lib/roothome/ 2>/dev/null
+chown -R root:root /var/lib/roothome /var/lib/dev/burrow /var/lib/dev/origin.git   # the origin too: it is a local path here
+sed -i 's|^\(root:[^:]*:[^:]*:[^:]*:[^:]*\):[^:]*:|\1:/var/lib/roothome:|' /etc/passwd
+is "installing from a checkout that is root's is accepted" "$(code -b "$JAR" -X POST "$P/api/updates/burrow/install" -H "Origin: $P" -H 'Content-Type: application/json' -d "{\"password\":\"$PASSWORD\"}")" 202
+run_updater; is "the updater exits 0" "$?" 0
+ck "the portal answers again" wait_up
+status_is burrow "('v9.9.9', 'v9.9.9', 'idle')"
+is "the portal now runs the build of that tag" "$(curl -sk "$P/api/version" | J "d['build']")" v9.9.9
+
+# ------------------------------------------------------------------ 7. uninstall
+step "7. deploy/uninstall.sh, install again, and --purge"
+cd "$REPO" && deploy/uninstall.sh >/tmp/rehearse-uninstall.log 2>&1
+is "uninstall.sh exits 0" "$?" 0
+ck "the portal is stopped" bash -c '! systemctl is-active burrow'
+ck "its units, binary and scripts are gone" bash -c '! ls /etc/systemd/system/burrow* /usr/local/bin/burrow* /usr/local/lib/burrow 2>/dev/null | grep -q .'
+ck "the configuration and the registry are kept" test -f /etc/burrow/burrow.env -a -f /etc/burrow/apps.d/fake.conf
+is "the database is kept" "$(pg -c "SELECT count(*) FROM pg_database WHERE datname = 'burrow'")" 1
+has "it says what is now unreachable" "$(cat /tmp/rehearse-uninstall.log)" 'Still registered.*fake'
+
+cd "$REPO" && deploy/install.sh "$BIN" >/tmp/rehearse-reinstall.log 2>&1
+is "install.sh over what was kept exits 0" "$?" 0
+ck "the portal answers" wait_up
+is "the user and the session are still there" "$(api GET /api/session | J "d['user']['name']")" Robin
+is "the app is reachable again" "$(api GET /fake/api/me | J "d['user']['name']")" Robin
+is "the token still works" "$(code "$P/fake/api/v1/ping" -H "Authorization: Bearer $token")" 200
+
+out=$(cd "$REPO" && echo burrow | deploy/uninstall.sh --purge 2>&1); rc=$?
+is "--purge is refused while an app is registered" "$rc" 1
+has "and says which" "$out" 'still registered: fake'
+ck "nothing was touched by the refusal" systemctl is-active burrow
+
+# The app goes first, as its own uninstaller would do it.
+systemctl disable --now fake.service >/dev/null 2>&1
+rm -f /etc/burrow/apps.d/fake.conf /etc/burrow/apps.d/fake.svg /etc/systemd/system/fake.service /usr/local/bin/fakeapp
+out=$(cd "$REPO" && echo burrow | deploy/uninstall.sh --purge 2>&1); rc=$?
+is "--purge is refused while an app's schema is in the database" "$rc" 1
+has "and says which" "$out" 'schemas of: fake'
+pg -d burrow -qc 'DROP SCHEMA fake CASCADE' && pg -qc 'REVOKE ALL ON DATABASE burrow FROM fake' && pg -qc 'DROP ROLE fake'
+gpasswd -d burrow fake >/dev/null; userdel fake
+is "the app's role and user are gone" "$(pg -c "SELECT count(*) FROM pg_roles WHERE rolname = 'fake'")/$(getent passwd fake | wc -l)" "0/0"
+
+out=$(cd "$REPO" && echo no | deploy/uninstall.sh --purge 2>&1); rc=$?
+is "--purge without the confirmation deletes nothing" "$rc/$(pg -c "SELECT count(*) FROM pg_database WHERE datname = 'burrow'")/$(test -d /etc/burrow && echo kept)" "1/1/kept"
+out=$(cd "$REPO" && echo burrow | deploy/uninstall.sh --purge 2>&1); rc=$?
+is "--purge, confirmed, exits 0" "$rc" 0
+is "the database and its roles are gone" "$(pg -c "SELECT (SELECT count(*) FROM pg_database WHERE datname = 'burrow') + (SELECT count(*) FROM pg_roles WHERE rolname IN ('burrow', 'burrow_apps'))")" 0
+ck "/etc/burrow and /var/lib/burrow are gone" bash -c '! test -e /etc/burrow -o -e /var/lib/burrow'
+ck "the system user is gone" bash -c '! getent passwd burrow'
+
+echo
+if [[ $FAILS == 0 ]]; then echo "rehearsal: every check passed"; else echo "rehearsal: $FAILS check(s) FAILED"; fi
+rm -f "$JAR" /tmp/rehearse-*.log
+exit "$FAILS"

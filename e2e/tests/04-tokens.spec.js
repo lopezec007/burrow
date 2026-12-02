@@ -1,7 +1,7 @@
 // API tokens: made by an admin, shown once, good on an app's token paths
 // until revoked.
 import { test, expect, request as playwrightRequest } from '@playwright/test';
-import { logIn, watchErrors } from '../helpers.js';
+import { installation, logIn, watchErrors } from '../helpers.js';
 
 test('make a token, use it against the app, revoke it', async ({ page }) => {
   const errors = watchErrors(page);
@@ -30,7 +30,7 @@ test('make a token, use it against the app, revoke it', async ({ page }) => {
   await expect(page.locator('#main')).not.toContainText(token);
 
   // A program with the token and nothing else: no cookie, no browser.
-  const program = await playwrightRequest.newContext({ baseURL: process.env.BURROW_E2E_BASE, ignoreHTTPSErrors: true });
+  const program = await playwrightRequest.newContext({ baseURL: installation().base, ignoreHTTPSErrors: true });
   const auth = { Authorization: `Bearer ${token}` };
   const ok = await program.get('/fake/api/v1/ping', { headers: auth });
   expect(ok.status()).toBe(200);

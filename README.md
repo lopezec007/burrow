@@ -274,7 +274,7 @@ and ends *idle* or *failed*, with the reason. A release is a git tag of the form
 version order, not the most recent. So releasing is tagging and pushing:
 
 ```bash
-git tag v0.1.1 && git push origin v0.1.1
+git tag v0.2.1 && git push origin v0.2.1
 ```
 
 **How it works.** The portal runs nothing privileged. To ask for work it
@@ -306,7 +306,8 @@ back. When both are asked for, the portal is installed before the apps.
   with no terminal. A public repository over HTTPS needs nothing; a private
   one needs a key without a passphrase (a read-only deploy key is enough) or
   a stored credential. Try it as that user: `git fetch --tags` in the
-  checkout must finish without a prompt.
+  checkout must finish without a prompt. (A checkout cloned with `sudo` is
+  root's: there, and only there, they run as root, with root's home.)
 - An **app's build fetches this repository** as a Go module
   (`github.com/lopezec007/burrow`, at the version the app's `go.mod` pins),
   unless it is already in that user's module cache. The updater and the
@@ -324,7 +325,7 @@ back. When both are asked for, the portal is installed before the apps.
   `/usr/local/go/bin/go`).
 
 **What it leaves.** After an install the checkout sits on the tag, detached
-(`git status` says "HEAD detached at v0.1.1"); `git checkout main` goes back
+(`git status` says "HEAD detached at v0.2.1"); `git checkout main` goes back
 to the branch. The server's checkouts are best left to the updater. Results
 are in `/var/lib/burrow/update/status/<name>.json` (what the page shows) and
 the whole output of a component's last run in
@@ -339,7 +340,7 @@ sudo cat /var/lib/burrow/update/log/squirrel.log
 **By hand**, the same thing, for the portal or an app, in its checkout:
 
 ```bash
-git fetch --tags && git checkout v0.1.1 && sudo deploy/install.sh
+git fetch --tags && git checkout v0.2.1 && sudo deploy/install.sh
 ```
 
 (or `git pull && sudo deploy/install.sh` to install whatever the branch has).
@@ -477,7 +478,8 @@ export BURROW_TEST_DATABASE_URL='postgres:///burrow_test?host=/var/run/postgresq
 make test         # go vet + go test; the database tests skip without the variable
 
 export BURROW_E2E_DATABASE_URL='postgres:///burrow_e2e?host=/var/run/postgresql'
-make e2e          # Playwright (first time also: cd e2e && npx playwright install chromium)
+make e2e          # Playwright, in Chromium and Firefox (first time also: cd e2e && npx playwright install chromium firefox)
+make rehearse     # the installers, updater and uninstaller as root in a throwaway namespace (see below)
 
 make dist         # static linux/amd64 binary in dist/
 make install      # install as a systemd service on this host (root; see Install)
@@ -498,7 +500,43 @@ The database tests each work in a throwaway pair of schemas, so they run in
 parallel against one database. The browser tests build the portal and a
 stand-in app (`e2e/fakeapp`), and run them as on a server: the portal over
 HTTPS on a random port, the app on a unix socket behind it, and a stand-in
-for the updater answering the portal's request files.
+for the updater answering the portal's request files. They run in Chromium
+and in Firefox, and since the tests build on each other (the first one makes
+the first user), each browser gets an installation of its own: its port, its
+directory, and its Core schema (`core`, `core_firefox`) in the one database.
+`npx playwright test --project=firefox` in `e2e/` runs one browser and starts
+only its installation.
+
+### Rehearsing the installers
+
+`deploy/` runs as root and the tests above do not: `make rehearse` is what
+covers it. `deploy/rehearse/rehearse.sh SCENARIO.sh` runs a script as uid 0
+of a private user, mount and pid namespace in which `/etc`, `/usr/local`,
+`/var/lib` and `/run` are scratch copies, PostgreSQL is a throwaway cluster
+with peer authentication like Debian's, and `systemctl`, `journalctl` and
+`apt-get` are stand-ins (`deploy/rehearse/stubs/`). The real scripts run
+unchanged in it: `useradd`, `runuser`, file owners and modes, database roles
+and unix-socket groups behave as on a server, and nothing of this machine is
+touched. No root is needed, only unprivileged user namespaces with a subuid
+range (the `uidmap` package) and PostgreSQL's binaries.
+
+`deploy/rehearse/portal.sh` (what `make rehearse` runs) is the portal's
+scenario: a fresh install on `127.0.0.1:28101`, the first user and logging
+in, a stand-in app installed with `install-lib.sh` and reached through the
+portal, `burrow token add`, a second `install.sh`, the updater run as
+`burrow-update.service` runs it (a check and an install asked for through
+the portal's API, against a throwaway clone owned by an ordinary user in
+which the working tree is a newer tag; then requests it must refuse), and
+`uninstall.sh` without and with `--purge`. It prints `ok` or `FAIL` per
+check and exits non-zero on any failure. `REHEARSE_PORT` moves it to another
+port.
+
+What is not real in there: systemd itself (the stand-in starts a unit's
+`ExecStart` as its user with its environment and directories: no sandboxing,
+no path or timer units firing, so the scenario starts the updater's service
+itself), the packages, and the network namespace, which is the machine's. An
+app's installer is rehearsed the same way, with a scenario of its own that
+installs Burrow first.
 
 Working on an app and the library together: the app's `go.mod` pins a
 released version of this module; a `go.work` in the app's checkout
@@ -531,7 +569,8 @@ ui/                         the shared front end: theme, title bar and router, w
 deploy/                     install and uninstall scripts, install-lib.sh (shared with the apps' installers), the systemd
                             units, the updater (update.sh, burrow-update.*), Let's Encrypt setup and renewal
                             (setup-cert.sh, burrow-cert.*)
-cmd/devtool/                reset / fill scratch databases
-e2e/                        Playwright tests, with a stand-in app
+deploy/rehearse/            the installers run as root in a throwaway namespace (rehearse.sh), and the portal's scenario
+cmd/devtool/                reset / fill scratch databases (`devtool reset|demo DSN [SCHEMA]`)
+e2e/                        Playwright tests (Chromium and Firefox), with a stand-in app
 docs/design.md              how it fits together, and the contract with an app
 ```

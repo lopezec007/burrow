@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ALEX, logIn, watchErrors } from '../helpers.js';
+import { ALEX, installation, logIn, watchErrors } from '../helpers.js';
 
 test('check for updates, install one with the password, read the log', async ({ page }) => {
   const errors = watchErrors(page);
@@ -11,7 +11,7 @@ test('check for updates, install one with the password, read the log', async ({ 
   await expect(page).toHaveTitle('Updates · Burrow');
   const burrow = page.locator('#updates-table .row[data-name="burrow"]');
   const fake = page.locator('#updates-table .row[data-name="fake"]');
-  await expect(burrow.locator('.running')).toHaveText('v0.1.0');
+  await expect(burrow.locator('.running')).toHaveText('v0.2.0');
   await expect(fake.locator('.running')).toHaveText('v1.0.0');
   await expect(fake.locator('.state-chip')).toHaveText('Not checked yet');
   await expect(fake.locator('.install')).toHaveCount(0);
@@ -30,7 +30,7 @@ test('check for updates, install one with the password, read the log', async ({ 
   await page.locator('#install-password').fill('not it');
   await page.locator('#install-password').press('Enter');
   await expect(page.locator('#install-dialog .login-error')).toHaveText('Wrong password.');
-  expect(readdirSync(join(process.env.BURROW_E2E_DIR, 'update', 'requests'))).toEqual([]);
+  expect(readdirSync(join(installation().dir, 'update', 'requests'))).toEqual([]);
   await page.locator('#install-password').fill(ALEX.password);
   await page.locator('#install-password').press('Enter');
   await expect(page.locator('#install-dialog')).toHaveCount(0);

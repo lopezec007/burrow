@@ -319,6 +319,11 @@ run's output to `update/log/<name>.log`. `requests/` is the portal's
   migrations.
 - Its `deploy/install.sh` sources `/usr/local/lib/burrow/install-lib.sh`
   (so Burrow is installed first) and registers the app.
+- Its installers are tried as root before they reach a server, without
+  being root: `deploy/rehearse/rehearse.sh SCENARIO.sh` in the Burrow
+  checkout runs a scenario in a throwaway namespace with its own PostgreSQL
+  and a stand-in systemd (README, "Rehearsing the installers";
+  `deploy/rehearse/portal.sh` is the portal's scenario).
 
 ### `install-lib.sh`
 
@@ -400,3 +405,89 @@ stopped:
 Everyone logs in again (the cookie is the portal's now), with the same
 password. Programs using `/api/v1` move from `https://host:8081` to
 `https://host/squirrel` and keep their token.
+
+## 7. Packrat 0.3 and Planner 2.0
+
+Both move in the way Squirrel did (sections 4 and 6); what differs is here.
+Launcher order is alphabetical: `ORDER=10` Packrat, `20` Planner, `30` Squirrel.
+
+### Packrat (0.2 -> 0.3)
+
+Packrat 0.2 has a database of its own (`packrat`, tables in `public`), plain
+HTTP on 8082, no users and no login. In 0.3:
+
+- Flags and environment as Squirrel's, under `PACKRAT_`: `-addr`
+  (`unix:/run/packrat/packrat.sock`), `-db` (database `burrow`), `-schema`
+  (`packrat`), `-backup-dir` (`off` replaces `-no-backup`), `-static`,
+  `-dev-user`, `-version`.
+- It has no data of a user's own, so no foreign key to `Users` and nothing to
+  merge; it still serves `GET /api/me` and takes its user menu from the
+  shared shell. No API tokens (`TOKEN_PATHS` empty).
+- `deploy/migrate-to-burrow.sh` moves database `packrat` into schema
+  `packrat` of `burrow` as section 6 steps 1 and 2 do, and converts the
+  environment file. The old database is left untouched.
+
+### Planner (1.8 -> 2.0)
+
+Planner 1.8 keeps everything in one SQLite file (`/var/lib/planner/planner.db`),
+serves plain HTTP on 8080, and has no login: its own `users` table is a list
+of names, and each browser (and the Android app) picks one of them as "the
+account". In 2.0:
+
+**Users.** The account is the logged-in Burrow user; the picker is gone.
+Owner and Assignee are foreign keys to `Core.Users`; every Core user can be
+one (virtual users included). What only Planner knows about a user, the chip
+label (`short`) and the assignment key (`hotkey`), is in Planner's own
+`User_Profiles (User_ID -> Users ON DELETE CASCADE, Short, Hotkey)`; a user
+without a row gets the defaults. A user's colour is Core's; when Core has
+none, Planner answers with one from its palette, chosen by the user's id (the
+server does this, so both clients agree). Adding, renaming, recolouring and
+deleting users happens in Burrow.
+
+**Database.** PostgreSQL, schema `planner`, with the conventions of section 1
+(the same `Capitalized_Snake_Case`, prefixes and `_UTC` suffixes; dates are
+`date`, flags `boolean`, file contents `bytea`). Rows that are only a user's
+settings (`User_Prefs`, `User_Profiles`, a user's scratch pad) go with the
+user (`ON DELETE CASCADE`); `Items.Owner_ID` and `Assignee_ID` do not, so the
+portal refuses to delete a user who still owns or is assigned work.
+
+**API.** The JSON is unchanged, field for field, so that the Android app's
+models still decode it, except:
+
+```
+GET    /api/me                  {"user": {id, name, color, is_admin}}   (401 for a token)
+GET    /api/users               [{id, name, color, short, hotkey, created_at, is_virtual}]   every Core user, color never null
+POST   /api/users               405 {"error": "users are managed in Burrow"}
+DELETE /api/users/{id}          405, the same
+PATCH  /api/users/{id}          short and hotkey only; name or color: 405, the same
+/api/users/{id}/prefs, /scratch a session may use only its own id (403); a token any
+```
+
+API tokens are accepted on the whole API (`TOKEN_PATHS="/api/"`): that is how
+the Android app, which has no browser session, gets in. With a token there
+is no user; the phone goes on choosing its account locally from `/api/users`.
+`GET /api/events` (server-sent events) is unchanged.
+
+**Android (1.1 -> 1.2).** Setup takes the server's address, which may now
+have a path (`https://burrow.example.com/planner`), and an API token, sent as
+`Authorization: Bearer` on every request. Users can no longer be added,
+renamed, recoloured or deleted from the phone.
+
+**Flags.** `-addr` (`unix:/run/planner/planner.sock`), `-db`, `-schema`
+(`planner`), `-backup-dir`, `-static`, `-dev-user`, `-version`, under
+`PLANNER_`; and two subcommands for the installer:
+
+```
+planner migrate                         bring the schema up to date and exit
+planner import-sqlite -from FILE        copy a Planner 1.x SQLite file into the (migrated, empty) schema
+```
+
+`import-sqlite` is run once by `deploy/migrate-to-burrow.sh`, as PostgreSQL's
+superuser, in one transaction: it matches the file's users to `Core.Users` by
+name (case-insensitively) and adds the ones Core lacks, with their colour and
+no password (they choose one at their first login); if Core then has no
+admin, the lowest-numbered person becomes one; it copies every row under its
+old id, users' ids rewritten, and sets the sequences. It prints who became
+whom, and refuses a schema that already holds items. The SQLite file is
+copied to the backup directory first and is otherwise left where it was: it
+is the way back.

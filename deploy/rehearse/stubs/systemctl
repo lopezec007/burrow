@@ -1,0 +1,75 @@
+#!/bin/bash
+# Stand-in for systemctl in deploy/rehearse: a unit's ExecStart is run as its
+# User with its Environment, EnvironmentFile, RuntimeDirectory and
+# StateDirectory. No sandboxing; path and timer units are only marked active.
+SD=/run/fake-systemd; mkdir -p $SD/{pid,active,enabled,log}
+STUBS=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+UD=/etc/systemd/system
+echo "systemctl $*" >>$SD/calls
+now=0; args=()
+for a in "$@"; do case $a in --now) now=1;; -*) ;; *) args+=("$a");; esac; done
+verb=${args[0]:-}; units=("${args[@]:1}")
+norm() { [[ $1 == *.* ]] && echo "$1" || echo "$1.service"; }
+uget() { sed -n "s/^$2=//p" "$UD/$1"; }
+is_active() { local u; u=$(norm "$1")
+  if [[ -f $SD/pid/$u ]]; then kill -0 "$(cat $SD/pid/$u)" 2>/dev/null; return; fi
+  [[ -f $SD/active/$u ]]; }
+stop() { local u pid; u=$(norm "$1")
+  if [[ -f $SD/pid/$u ]]; then pid=$(cat $SD/pid/$u); kill "$pid" 2>/dev/null
+    for _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    kill -9 "$pid" 2>/dev/null; rm -f $SD/pid/$u; fi
+  rm -f $SD/active/$u; }
+start() { local u f user group umask exec line k v envs=() dirs=() d mode cmd ids wd; u=$(norm "$1"); f=$UD/$u
+  [[ $u == postgresql.service ]] && return 0
+  [[ -f $f ]] || { echo "Failed to start $u: Unit $u not found." >&2; return 5; }
+  case $u in *.path|*.timer) touch $SD/active/$u; return 0;; esac
+  is_active "$u" && return 0
+  user=$(uget "$u" User | tail -1); user=${user:-root}
+  group=$(uget "$u" Group | tail -1); group=${group:-$(id -gn "$user")}
+  while IFS= read -r line; do envs+=("$line"); done < <(uget "$u" Environment)
+  while IFS= read -r line; do line=${line#-}; [[ -f $line ]] || continue
+    while IFS= read -r k; do [[ $k =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+      v=${k#*=}; v=${v%\"}; v=${v#\"}; envs+=("${k%%=*}=$v"); done <"$line"
+  done < <(uget "$u" EnvironmentFile)
+  mode=$(uget "$u" RuntimeDirectoryMode | tail -1)
+  for d in $(uget "$u" RuntimeDirectory); do install -d -m "${mode:-0755}" -o "$user" -g "$group" "/run/$d"; envs+=("RUNTIME_DIRECTORY=/run/$d"); done
+  mode=$(uget "$u" StateDirectoryMode | tail -1)
+  for d in $(uget "$u" StateDirectory); do install -d -m "${mode:-0755}" -o "$user" -g "$group" "/var/lib/$d"; dirs+=("/var/lib/$d"); done
+  [[ ${#dirs[@]} -eq 0 ]] || envs+=("STATE_DIRECTORY=$(IFS=:; echo "${dirs[*]}")")
+  umask=$(uget "$u" UMask | tail -1); exec=$(uget "$u" ExecStart | tail -1)
+  wd=$(uget "$u" WorkingDirectory | tail -1); wd=${wd#-}
+  echo "--- $(date +%T) start $u as $user:$group" >>$SD/log/$u.log
+  # The environment systemd gives a unit: its default PATH (with the
+  # stand-ins first, so that an installer started by a unit, as the updater
+  # starts one, still finds them), and the user's own variables only when
+  # the unit names a User.
+  ids=(); [[ -z $(uget "$u" User | tail -1) ]] || ids=(HOME="$(getent passwd "$user" | cut -d: -f6)" USER="$user" LOGNAME="$user")
+  cmd=(setpriv --reuid "$user" --regid "$group" --init-groups env -i
+       PATH="$STUBS:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+       "${ids[@]}" "${envs[@]}"
+       bash -c "umask ${umask:-0022}; cd ${wd:-/}; exec $exec")
+  if [[ $(uget "$u" Type | tail -1) == oneshot ]]; then "${cmd[@]}" >>$SD/log/$u.log 2>&1; return; fi
+  # systemd starts a unit itself: it is nobody's child and has nothing of the
+  # caller's open (the updater holds a lock on a descriptor while it runs an
+  # installer that restarts a service). The redirect is on each close, not on
+  # the loop: on the loop, bash parks the real stderr on a spare descriptor
+  # for its duration, and the loop would close that too.
+  ( for fd in /proc/$BASHPID/fd/*; do fd=${fd##*/}; [[ $fd -gt 2 ]] && eval "exec $fd>&-" 2>/dev/null; done
+    exec setsid "${cmd[@]}" ) >>$SD/log/$u.log 2>&1 </dev/null &
+  echo $! >$SD/pid/$u; sleep 0.3
+  kill -0 "$(cat $SD/pid/$u)" 2>/dev/null; }
+rc=0
+case $verb in
+  daemon-reload|list-timers|reset-failed) ;;
+  list-unit-files) for u in "${units[@]}"; do [[ -f $UD/$(norm "$u") ]] || rc=1; done ;;
+  is-active) for u in "${units[@]}"; do is_active "$u" || rc=3; done ;;
+  is-enabled) for u in "${units[@]}"; do [[ -f $SD/enabled/$(norm "$u") ]] || rc=1; done ;;
+  enable) for u in "${units[@]}"; do [[ -f $UD/$(norm "$u") ]] || { echo "Failed to enable unit: Unit $u does not exist" >&2; rc=1; continue; }
+            touch "$SD/enabled/$(norm "$u")"; [[ $now == 0 ]] || start "$u" || rc=$?; done ;;
+  disable) for u in "${units[@]}"; do rm -f "$SD/enabled/$(norm "$u")"; [[ $now == 0 ]] || stop "$u"; done ;;
+  start) for u in "${units[@]}"; do start "$u" || rc=$?; done ;;
+  stop) for u in "${units[@]}"; do stop "$u"; done ;;
+  restart) for u in "${units[@]}"; do stop "$u"; start "$u" || rc=$?; done ;;
+  *) echo "systemctl (rehearsal stand-in): not handled: $*" >&2; rc=1 ;;
+esac
+exit $rc

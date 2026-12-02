@@ -47,6 +47,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8090", "listen address (unix:/path or host:port)")
 	dsn := flag.String("db", "", "PostgreSQL connection URL (the portal's database)")
+	schema := flag.String("schema", "core", "the schema the portal's users are in")
 	versionFile := flag.String("version-file", "", "a file holding the version to report")
 	flag.Parse()
 
@@ -61,7 +62,7 @@ func main() {
 		poolErr  error
 	)
 	users := func() (*pgxpool.Pool, error) {
-		poolOnce.Do(func() { pool, poolErr = db.Open(ctx, *dsn, db.Options{App: "fakeapp", SearchPath: "core"}) })
+		poolOnce.Do(func() { pool, poolErr = db.Open(ctx, *dsn, db.Options{App: "fakeapp", SearchPath: *schema}) })
 		return pool, poolErr
 	}
 

@@ -2,6 +2,8 @@
 // Runs only when BURROW_E2E_SHOTS names a directory to put them in:
 //
 //   BURROW_E2E_SHOTS=/tmp/burrow-shots npx playwright test
+//
+// Each browser's go into a directory of its own (chromium/, firefox/).
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,10 +14,11 @@ const DIR = process.env.BURROW_E2E_SHOTS;
 for (const scheme of ['light', 'dark']) {
   test(`screenshots (${scheme})`, async ({ browser }) => {
     test.skip(!DIR, 'set BURROW_E2E_SHOTS to take them');
-    mkdirSync(DIR, { recursive: true });
+    const dir = join(DIR, test.info().project.name);
+    mkdirSync(dir, { recursive: true });
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, colorScheme: scheme, viewport: { width: 1300, height: 760 } });
     const page = await ctx.newPage();
-    const shot = (name) => page.screenshot({ path: join(DIR, `${name}-${scheme}.png`) });
+    const shot = (name) => page.screenshot({ path: join(dir, `${name}-${scheme}.png`) });
 
     await page.goto('/');
     await expect(page.locator('#login-title')).toBeVisible();

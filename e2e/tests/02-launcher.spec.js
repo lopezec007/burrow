@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { ALEX, logIn, userMenu, watchErrors } from '../helpers.js';
+import { ALEX, installation, logIn, userMenu, watchErrors } from '../helpers.js';
 
 test.beforeEach(async ({ page }) => { await logIn(page); });
 
@@ -42,9 +42,57 @@ test('open an app from its tile, and come back through the Burrow menu', async (
   expect(errors).toEqual([]);
 });
 
+// The strip that keeps the gap under the title bar clear (main::before) is
+// painted over whatever starts inside its reach: the first tile once lost
+// the top of its border to it.
+const coveredAtTop = (page) => page.evaluate(() => {
+  const first = [...document.querySelector('.portal-page').children].find((c) => c.getClientRects().length);
+  const r = first.getBoundingClientRect();
+  const at = document.elementFromPoint(r.left + Math.min(r.width / 2, 30), r.top + 1);
+  return at && at.closest('.portal-page') ? null : `${first.tagName}.${first.className} is under ${at ? at.tagName : 'nothing'} at its top edge (top ${r.top})`;
+});
+
+for (const [width, height] of [[1300, 850], [800, 600], [390, 800]]) {
+  test(`nothing is painted over the top of a page's content (${width}x${height})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    for (const [route, ready] of [['#/apps', '.app-tile'], ['#/account', '#account-name'], ['#/users', '.ref-table'], ['#/tokens', '#tokens-table'], ['#/updates', '#updates-table']]) {
+      await page.goto(`/${route}`);
+      await expect(page.locator(ready).first()).toBeVisible();
+      // Polled: on a narrow window the title bar wraps, and the page moves
+      // down a moment later, when the shell has measured it.
+      await expect.poll(() => coveredAtTop(page), { message: route }).toBeNull();
+    }
+    // The first tile's whole frame: every corner of it is the tile itself.
+    await page.goto('/#/apps');
+    const tile = page.locator('.app-tile').first();
+    await expect(tile).toBeVisible();
+    await expect.poll(() => tile.evaluate((t) => {
+      const r = t.getBoundingClientRect();
+      return [[r.left + 12, r.top + 0.5], [r.right - 12, r.top + 0.5], [r.left + 0.5, r.top + 12], [r.left + 12, r.bottom - 0.5]]
+        .map(([x, y]) => document.elementFromPoint(x, y)?.closest('.app-tile') === t);
+    })).toEqual([true, true, true, true]);
+  });
+}
+
+test('the keyboard focus ring of the first tile is whole', async ({ page }) => {
+  await page.goto('/#/apps');
+  const tile = page.locator('.app-tile').first();
+  await expect(tile).toBeVisible();
+  const box = await tile.boundingBox();
+  // The ring is drawn in the 4px above the tile (and around it): that band, before and after.
+  const band = () => page.screenshot({ clip: { x: box.x + 20, y: box.y - 4, width: box.width - 40, height: 4 } });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height + 200);
+  const plain = await band();
+  for (let i = 0; i < 30 && !(await tile.evaluate((t) => t.matches(':focus-visible'))); i++) await page.keyboard.press('Tab');
+  await expect(tile).toBeFocused();
+  expect(await tile.evaluate((t) => t.matches(':focus-visible'))).toBe(true);
+  expect(Buffer.compare(plain, await band()), 'the ring shows above the tile').not.toBe(0);
+});
+
 test('an app that is registered but not running says so', async ({ page }) => {
-  const apps = join(process.env.BURROW_E2E_DIR, 'apps.d');
-  writeFileSync(join(apps, 'sleepy.conf'), `NAME=sleepy\nTITLE=Sleepy\nDESCRIPTION="Never started"\nSOCKET=${join(process.env.BURROW_E2E_DIR, 'sleepy.sock')}\nUNIT=sleepy.service\nORDER=50\n`);
+  const { dir } = installation();
+  const apps = join(dir, 'apps.d');
+  writeFileSync(join(apps, 'sleepy.conf'), `NAME=sleepy\nTITLE=Sleepy\nDESCRIPTION="Never started"\nSOCKET=${join(dir, 'sleepy.sock')}\nUNIT=sleepy.service\nORDER=50\n`);
   try {
     // The registry is read again by itself (within a second); no restart.
     const tile = page.locator('.app-tile[data-app="sleepy"]');

@@ -1,4 +1,4 @@
-.PHONY: build test e2e run demo clean dist install
+.PHONY: build test e2e rehearse run demo clean dist install
 
 # Git description baked into the binary as the build id (see `burrow -version`);
 # the semantic version itself lives in main.go.
@@ -18,9 +18,17 @@ build:
 test:
 	go vet ./... && go test ./...
 
-# Needs BURROW_E2E_DATABASE_URL (see e2e/playwright.config.js).
+# In Chromium and in Firefox, each against a portal of its own. Needs
+# BURROW_E2E_DATABASE_URL (see e2e/playwright.config.js); one browser only:
+# cd e2e && npx playwright test --project=firefox
 e2e:
 	cd e2e && (test -d node_modules || npm install) && npx playwright test
+
+# The installers, the updater and the uninstaller, run as root in a throwaway
+# namespace (no root needed, nothing on this machine is touched; see
+# deploy/rehearse/rehearse.sh for what it needs).
+rehearse:
+	deploy/rehearse/portal.sh
 
 # Run against the dev database on https://127.0.0.1:8443 (a self-signed
 # certificate in dev/tls), serving the pages straight from static/ so edits

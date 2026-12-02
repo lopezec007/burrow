@@ -117,12 +117,19 @@ burrow_env_get() {
 # user's home (their Go caches and git credentials). Used for everything done
 # inside a checkout, so root never runs git or the compiler there and never
 # leaves root-owned files behind in it. Run directly when not root, or when
-# root owns DIR.
+# root owns DIR; with a home even then: systemd gives a service that runs as
+# root none (the updater), and without one the compiler has no caches and
+# git no configuration.
 burrow_as_owner() {
     local dir=$1 owner home
     shift
     owner=$(stat -c %U "$dir") || die "cannot tell who owns $dir"
     if [[ $EUID -ne 0 || "$owner" == root || "$owner" == UNKNOWN ]]; then
+        if [[ -z "${HOME:-}" ]]; then
+            home=$(getent passwd "$(id -u)" | cut -d: -f6)
+            env HOME="${home:-/nonexistent}" "$@"
+            return
+        fi
         "$@"
         return
     fi

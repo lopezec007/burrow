@@ -1,6 +1,9 @@
 // Shared by the tests: who is who in the run's installation, and logging in
 // without going through the login page (which 01-auth.spec.js covers).
-import { expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+
+/** The installation the running test's browser has to itself: {dir, base} (playwright.config.js). */
+export const installation = () => test.info().project.metadata;
 
 /** The first user, made by 01-auth.spec.js: an admin. */
 export const ALEX = { name: 'Alex', password: 'alex-e2e-password' };

@@ -191,6 +191,13 @@ with:
   `.row.header` (the pinned band; `.table.static-header` keeps it in the
   flow), `.row.group-row`, `.row.total-row`, `.row.detail`, `.row.new`,
   `.row.retired`, cells `.num`, `.center`, `.mono`, `.actions`, `.caret`.
+- **The top of a page**: the gap under the title bar is a sticky strip in
+  the page colour (`main::before`) that reaches `1px + var(--gap-overlap)`
+  into the content, so that a pinned `.row.header` rests under it without a
+  seam. A page that begins with anything else (a card, a tile, a chart)
+  must start below that reach, or the strip paints over its top edge: give
+  the page's own wrapper `padding-top: calc(1px + var(--gap-overlap))`. Not
+  `<main>`: the strip is inside it and moves down with its padding.
 - **Editing in place**: `.cell-input`, `.cell-select`, `.cell-text`,
   `.invalid`.
 - **Bits**: `.chip` (`.small`, `.colored`), `.badge`, `.dot`, `kbd` /

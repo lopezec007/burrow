@@ -1,15 +1,19 @@
 // Command devtool prepares scratch databases for development and the
 // browser tests. It only touches a database whose name ends in _dev or _e2e.
 //
-//	devtool reset DSN   drop the Core schema (and with it everything pointing at it)
-//	devtool demo DSN    migrate Core and add made-up users: Alex (an admin, password "alex"),
-//	                    Jordan (a person without a password yet) and Joint (virtual)
+//	devtool reset DSN [SCHEMA]   drop the Core schema (and with it everything pointing at it)
+//	devtool demo DSN [SCHEMA]    migrate Core and add made-up users: Alex (an admin, password "alex"),
+//	                             Jordan (a person without a password yet) and Joint (virtual)
+//
+// SCHEMA is "core" unless given: the browser tests keep one installation per
+// browser in the one database, each in a schema of its own.
 package main
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,20 +23,29 @@ import (
 	"github.com/lopezec007/burrow/internal/portal/store"
 )
 
-const schema = "core"
+// schemaRE is what a schema name may be: it goes into SQL as it is.
+var schemaRE = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 func main() {
-	if len(os.Args) != 3 || (os.Args[1] != "reset" && os.Args[1] != "demo") {
-		fmt.Fprintln(os.Stderr, "usage: devtool reset|demo DSN")
+	if (len(os.Args) != 3 && len(os.Args) != 4) || (os.Args[1] != "reset" && os.Args[1] != "demo") {
+		fmt.Fprintln(os.Stderr, "usage: devtool reset|demo DSN [SCHEMA]")
 		os.Exit(2)
 	}
-	if err := run(os.Args[1], os.Args[2]); err != nil {
+	schema := "core"
+	if len(os.Args) == 4 {
+		schema = os.Args[3]
+	}
+	if !schemaRE.MatchString(schema) {
+		fmt.Fprintf(os.Stderr, "devtool: %q is not a schema name (lower-case letters, digits and _)\n", schema)
+		os.Exit(2)
+	}
+	if err := run(os.Args[1], os.Args[2], schema); err != nil {
 		fmt.Fprintln(os.Stderr, "devtool:", err)
 		os.Exit(1)
 	}
 }
 
-func run(cmd, dsn string) error {
+func run(cmd, dsn, schema string) error {
 	ctx := context.Background()
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {

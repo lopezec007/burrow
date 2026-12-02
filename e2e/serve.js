@@ -8,6 +8,8 @@ import { join } from 'node:path';
 const DSN = process.env.BURROW_E2E_DATABASE_URL;
 const PORT = process.env.BURROW_E2E_PORT;
 const DIR = process.env.BURROW_E2E_DIR;
+// Each browser's run has an installation of its own: this one's users are in this schema.
+const SCHEMA = process.env.BURROW_E2E_SCHEMA || 'core';
 const root = join(import.meta.dirname, '..');
 
 const apps = join(DIR, 'apps.d');
@@ -15,7 +17,7 @@ const update = join(DIR, 'update');
 for (const d of [apps, join(update, 'requests'), join(update, 'status'), join(update, 'log')]) mkdirSync(d, { recursive: true });
 
 const go = (...args) => execFileSync('go', args, { cwd: root, stdio: 'inherit' });
-go('run', './cmd/devtool', 'reset', DSN);
+go('run', './cmd/devtool', 'reset', DSN, SCHEMA);
 go('build', '-o', join(DIR, 'burrow'), '.');
 go('build', '-o', join(DIR, 'fakeapp'), './e2e/fakeapp');
 
@@ -45,9 +47,9 @@ process.on('SIGTERM', () => stop());
 process.on('SIGINT', () => stop());
 
 const versionFile = join(DIR, 'fake.version');
-start(join(DIR, 'fakeapp'), ['-addr', `unix:${sock}`, '-db', DSN, '-version-file', versionFile]);
+start(join(DIR, 'fakeapp'), ['-addr', `unix:${sock}`, '-db', DSN, '-schema', SCHEMA, '-version-file', versionFile]);
 start(join(DIR, 'burrow'), [
-  '-addr', `127.0.0.1:${PORT}`, '-http-addr', 'off', '-db', DSN,
+  '-addr', `127.0.0.1:${PORT}`, '-http-addr', 'off', '-db', DSN, '-schema', SCHEMA,
   '-tls-dir', join(DIR, 'tls'), '-backup-dir', 'off',
   '-apps-dir', apps, '-conf', join(DIR, 'burrow.conf'), '-update-dir', update,
 ]);
@@ -59,8 +61,8 @@ start(join(DIR, 'burrow'), [
 // then the answer is there. The newest release of the stand-in app is always
 // v1.1.0 and of the portal the version it runs; "installing" the app writes
 // the version file it reports.
-const LATEST = { fake: 'v1.1.0', burrow: 'v0.1.0' };
-const installed = { fake: 'v1.0.0', burrow: 'v0.1.0' };
+const LATEST = { fake: 'v1.1.0', burrow: 'v0.2.0' };
+const installed = { fake: 'v1.0.0', burrow: 'v0.2.0' };
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 const last = {};
 function status(name, patch) {
