@@ -22,6 +22,9 @@ button, select, input, textarea {
   border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px;
 }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--accent); }
+/* A checkbox or radio button has no border of ours to colour: it keeps a
+   ring, as buttons do (without one, tabbing onto it left no mark at all). */
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button { cursor: pointer; background: var(--bg-alt); }
 button:hover { background: var(--bg-hover); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
