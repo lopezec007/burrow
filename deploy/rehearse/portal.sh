@@ -29,6 +29,10 @@
 #      updater's runs, then the app, whose new release does not start (put
 #      back); then a portal release that does not build, and the app's that
 #      is installed all the same; and a run stopped part-way;
+#   6d. release notes: an app release with a CHANGELOG.md entry and a portal
+#      release without one (its commit's subject), both in an Update all and
+#      what each install brought after it; an oversized changelog of garbage,
+#      which fails neither the check nor the install; and one that is a link;
 #   7. deploy/uninstall.sh, deploy/install.sh again (nothing lost), and
 #      deploy/uninstall.sh --purge (refused while an app is registered, then
 #      not confirmed, then done).
@@ -383,10 +387,11 @@ INSTALL
 ); is "the app has a checkout of its own, at v1.0.0" "$?/$(git -c safe.directory='*' -C "$F" describe --tags --exact-match 2>&1)" "0/v1.0.0"
 echo "REPO=$F" >>/etc/burrow/apps.d/fake.conf
 # fake_release TAG SED...: a release of the app (its version, and what SED does), tagged and pushed.
+# Its commit's message is MSG, or the tag.
 fake_release() {
     local tag=$1; shift
     runuser -u dev -- sed -i -e "s/^\(\s*version := \)\"[^\"]*\"/\1\"${tag#v}\"/" "$@" "$FW/main.go" \
-        && runuser -u dev -- "${git[@]}" -C "$FW" commit --quiet -am "$tag" \
+        && runuser -u dev -- "${git[@]}" -C "$FW" commit --quiet -am "${MSG:-$tag}" \
         && runuser -u dev -- "${git[@]}" -C "$FW" tag "$tag" \
         && runuser -u dev -- "${git[@]}" -C "$FW" push --quiet /var/lib/dev/fake-origin.git HEAD:refs/heads/main "$tag"
 }
@@ -394,7 +399,7 @@ fake_release() {
 portal_release() {
     local tag=$1; shift
     runuser -u dev -- sed -i -e "s/^\(\s*Version\s*=\s*\)\"[^\"]*\"/\1\"${tag#v}\"/" "$@" /var/lib/dev/work/main.go \
-        && runuser -u dev -- "${git[@]}" -C /var/lib/dev/work commit --quiet -am "$tag" \
+        && runuser -u dev -- "${git[@]}" -C /var/lib/dev/work commit --quiet -am "${MSG:-$tag}" \
         && runuser -u dev -- "${git[@]}" -C /var/lib/dev/work tag "$tag" \
         && "${git[@]}" -c safe.directory='*' -C /var/lib/dev/work push --quiet /var/lib/dev/origin.git HEAD:refs/heads/main "$tag"
 }
@@ -467,6 +472,85 @@ runuser -u burrow -- touch /var/lib/burrow/update/requests/check-burrow
 run_updater; is "the updater exits 0" "$?" 0
 is "the app: failed, not installing for ever" "$(row fake)" "('v1.2.0', 'v1.2.0', '', False, 'failed')"
 has "and says why" "$(api GET /api/updates | J "[c['message'] for c in d if c['name'] == 'fake'][0]")" 'the updater was stopped before this install finished'
+
+# ------------------------------------------------------------------ 6d. release notes
+step "6d. release notes: from a CHANGELOG.md entry, from a commit's subject, after an install, and garbage"
+N=/var/lib/burrow/update/notes
+# notes NAME pending|last: the releases the portal would show, "version/source:item|item ...".
+notes() {
+    api GET "/api/updates/$1/notes" | J "' '.join(r['version'] + '/' + r['source'] + ':' + '|'.join(i for s in r['sections'] for i in s['items']) for r in (d['$2'] or {}).get('releases', []))"
+}
+# rownotes NAME: (notes, last_from, last_to) of the Updates row.
+rownotes() { api GET /api/updates | J "[(c['notes'], c['last_from'], c['last_to']) for c in d if c['name'] == '$1'][0]"; }
+is "the notes directory is root's, readable by the portal" "$(mode $N)" "root:burrow 750"
+is "each check left notes, root's and readable by the portal" "$(mode $N/burrow.txt) $(mode $N/fake.txt)" "root:burrow 640 root:burrow 640"
+# The portal's v9.9.12 (which did not build) is tagged with its version alone, and has no entry.
+is "a release that neither a changelog nor its commit tells anything of: no notes" "$(rownotes burrow) [$(notes burrow pending)]" "(False, '', '') []"
+
+# The app's next release has a CHANGELOG.md entry; the portal's mends the build and has none.
+runuser -u dev -- tee "$FW/CHANGELOG.md" >/dev/null <<'CHANGELOG'
+# Changelog
+
+Prose, which is not shown.
+
+## 1.3.0 (2026-12-02)
+
+### Changed
+- Lists can be sorted by date.
+
+### Fixed
+- The totals no longer count retired items.
+
+## 1.0.0 (2026-11-01)
+- The first release.
+CHANGELOG
+runuser -u dev -- "${git[@]}" -C "$FW" add CHANGELOG.md
+MSG="1.3.0: not shown, the changelog has it" fake_release v1.3.0; is "the app's release v1.3.0, with a CHANGELOG.md entry, is tagged" "$?" 0
+MSG="9.9.13: release notes on the Updates page; the build mended" portal_release v9.9.13 -e '/^func broken() { this is not Go }$/d'
+is "the portal's release v9.9.13, without an entry, is tagged" "$?" 0
+check_all; is "the updater exits 0" "$?" 0
+is "the app: notes for its update" "$(rownotes fake)" "(True, '', '')"
+is "from its CHANGELOG.md entry, of the releases after what runs" "$(notes fake pending)" "1.3.0/changelog:Lists can be sorted by date.|The totals no longer count retired items."
+is "the portal's: from the release commit's subject, the release that says nothing left out" "$(notes burrow pending)" "9.9.13/commit:release notes on the Updates page|the build mended"
+is "what Update all confirms: both, from what runs to what it gets" \
+    "$(api GET /api/updates/burrow/notes | J "(d['pending']['from'], d['pending']['to'])") $(api GET /api/updates/fake/notes | J "(d['pending']['from'], d['pending']['to'])")" \
+    "('v9.9.11', 'v9.9.13') ('v1.2.0', 'v1.3.0')"
+is "Update all of both is accepted" "$(update_all "{\"password\":\"$PASSWORD\",\"names\":[\"burrow\",\"fake\"]}")" 202
+echo "      (the portal, building v9.9.13; then the app)"
+run_updater; is "the updater's first run exits 0" "$?" 0
+ck "the portal answers again" wait_up
+run_updater; is "the updater's second run exits 0" "$?" 0
+is "both run their new release" "$(row burrow) $(row fake)" "('v9.9.13', 'v9.9.13', '', False, 'idle') ('v1.3.0', 'v1.3.0', '', False, 'idle')"
+is "each row offers what its update brought, from -> to" "$(rownotes burrow) $(rownotes fake)" "(False, 'v9.9.11', 'v9.9.13') (False, 'v1.2.0', 'v1.3.0')"
+is "the portal's last update" "$(notes burrow last)" "9.9.13/commit:release notes on the Updates page|the build mended"
+is "the app's last update" "$(notes fake last)" "1.3.0/changelog:Lists can be sorted by date.|The totals no longer count retired items."
+is "the last update's notes are root's, readable by the portal" "$(mode $N/fake.last.txt)" "root:burrow 640"
+has "the log says what the notes were made of" "$(api GET /api/updates/fake/log)" 'release notes for v1\.2\.0 -> v1\.3\.0: [0-9]+ changelog lines, [0-9]+ release tags'
+
+# A changelog of 1.5 MB of random bytes (control characters, NULs, no UTF-8):
+# it fails neither the check nor the install, and is read in part.
+runuser -u dev -- sh -c "head -c 1500000 /dev/urandom >'$FW/CHANGELOG.md'; printf '\n## 1.4.0\n- past the part that is read\n' >>'$FW/CHANGELOG.md'"
+MSG="1.4.0: survives a changelog of garbage" fake_release v1.4.0; is "the app's release v1.4.0, its changelog garbage, is tagged" "$?" 0
+check_all; is "the updater exits 0" "$?" 0
+is "the check did not fail" "$(row fake)" "('v1.3.0', 'v1.4.0', 'v1.4.0', False, 'idle')"
+has "the log says only a part was read" "$(api GET /api/updates/fake/log)" "CHANGELOG\.md is [0-9]+ bytes; only its first 262144 are read"
+ck "the notes file stays small" test "$(stat -c %s $N/fake.txt)" -lt 524288
+ck "and holds no control character but the line ends" bash -c "! LC_ALL=C grep -qP '[\x00-\x08\x0b-\x1f\x7f]' $N/fake.txt"
+is "nothing in it is an entry: the commit's subject tells it" "$(notes fake pending)" "1.4.0/commit:survives a changelog of garbage"
+is "installing it is accepted" "$(code -b "$JAR" -X POST "$P/api/updates/fake/install" -H "Origin: $P" -H 'Content-Type: application/json' -d "{\"password\":\"$PASSWORD\"}")" 202
+run_updater; is "the updater exits 0" "$?" 0
+is "the install did not fail" "$(row fake)" "('v1.4.0', 'v1.4.0', '', False, 'idle')"
+is "and what it brought replaces the last update's notes" "$(rownotes fake) $(notes fake last)" "(False, 'v1.3.0', 'v1.4.0') 1.4.0/commit:survives a changelog of garbage"
+
+# A CHANGELOG.md that is a link: not followed, not read.
+runuser -u dev -- ln -sf /etc/passwd "$FW/CHANGELOG.md"
+MSG="1.5.0: a link is not a changelog" fake_release v1.5.0; is "the app's release v1.5.0, its changelog a link, is tagged" "$?" 0
+check_all; is "the updater exits 0" "$?" 0
+is "the check did not fail" "$(row fake)" "('v1.4.0', 'v1.5.0', 'v1.5.0', False, 'idle')"
+is "nothing of the link's target was read" "$(grep -c '^c ' $N/fake.txt; grep -c 'root:' $N/fake.txt)" "$(printf '0\n0')"
+has "the log says there is no changelog" "$(api GET /api/updates/fake/log)" "v1\.5\.0 has no CHANGELOG\.md"
+is "the commit's subject tells it" "$(notes fake pending)" "1.5.0/commit:a link is not a changelog"
+is "the notes are for admins only" "$(code "$P/api/updates/fake/notes")" 401
 
 # ------------------------------------------------------------------ 7. uninstall
 step "7. deploy/uninstall.sh, install again, and --purge"

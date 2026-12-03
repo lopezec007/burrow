@@ -44,6 +44,15 @@
 #                                                "installed", "latest", "checked_utc", "updated_utc", "message"}
 #                                               ("" where not known; written beside and renamed into place)
 #   /var/lib/burrow/update/log/<name>.log       everything the last run printed
+#   /var/lib/burrow/update/notes/<name>.txt     release notes up to the latest release, after each fetch
+#   /var/lib/burrow/update/notes/<name>.last.txt  the same for what the last install brought
+#
+# The release notes are read from git objects only (the latest tag's
+# CHANGELOG.md, when it is a plain file, and the release tags' commit
+# subjects), as the checkout's owner, never from the working tree. They are
+# cut short and stripped of control characters here, and parsed by the portal
+# (internal/portal/updates/notes.go has the format); one that cannot be read
+# is skipped and fails nothing.
 #
 # "installed" is the tag the checkout was at after the last install, done here
 # or by hand (or, before any, the tag it is exactly at); a check keeps it. One
@@ -82,6 +91,7 @@ UPDATE_DIR=$ROOT/var/lib/burrow/update
 REQ_DIR=$UPDATE_DIR/requests
 STATUS_DIR=$UPDATE_DIR/status
 LOG_DIR=$UPDATE_DIR/log
+NOTES_DIR=$UPDATE_DIR/notes
 APPS_DIR=$ROOT/etc/burrow/apps.d
 PORTAL_CONF=$ROOT/etc/burrow/burrow.conf
 LOCK=${ROOT:-/run}/burrow-update.lock
@@ -92,6 +102,10 @@ TAG_RE='^v[0-9]+(\.[0-9]+){0,3}$'
 TIME_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 # A fetch that hangs (a remote that never answers) must not hold the lock for ever.
 GIT_TIMEOUT=300
+# Of a CHANGELOG.md, its first NOTES_MAX bytes are read (the newest releases
+# come first) and of each line its first 1000; of the release tags up to the
+# latest, the newest 200, each commit subject cut to 300.
+NOTES_MAX=262144
 
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -149,6 +163,54 @@ g() {
         timeout "$GIT_TIMEOUT" git -C "$REPO" "$@"
 }
 
+# notes_lines TO: the records of a notes file for the releases up to tag TO
+# (internal/portal/updates/notes.go): "r TAG SUBJECT" per release tag, then
+# "c LINE" per line of TO's CHANGELOG.md. Only git objects are read.
+notes_lines() {
+    local to=$1 tag subject n=0 started="" mode size
+    while read -r tag subject; do
+        [[ "$tag" =~ $TAG_RE ]] || continue
+        [[ -n "$started" || "$tag" == "$to" ]] || continue
+        started=1
+        printf 'r %s %s\n' "$tag" "$(printf '%s' "$subject" | tr -d '\000-\037\177' | cut -c1-300)"
+        (( ++n < 200 )) || break
+    done < <(g for-each-ref --sort=-v:refname \
+        --format='%(refname:lstrip=2) %(if)%(*subject)%(then)%(*subject)%(else)%(subject)%(end)' 'refs/tags/v*')
+    # A link, a directory or a submodule there is not a changelog.
+    mode=$(g ls-tree "$to" -- CHANGELOG.md | cut -d' ' -f1-2)
+    if [[ "$mode" != "100644 blob" && "$mode" != "100755 blob" ]]; then
+        echo "release notes: $to has no CHANGELOG.md; the release commits' subjects tell what changed" >&2
+        return 0
+    fi
+    size=$(g cat-file -s "$to:CHANGELOG.md")
+    (( size <= NOTES_MAX )) || echo "release notes: $to's CHANGELOG.md is $size bytes; only its first $NOTES_MAX are read" >&2
+    # Cut short by head (git then dies of SIGPIPE): what was read is all that is wanted.
+    g cat-file blob "$to:CHANGELOG.md" | head -c "$NOTES_MAX" | tr -d '\000-\010\013-\037\177' | cut -c1-1000 | sed 's/^/c /' || true
+}
+
+# write_notes NAME FROM TO [.last]: notes/NAME.txt (NAME.last.txt), the
+# release notes for the update from tag FROM to tag TO. Never fails: notes
+# that cannot be read are not worth a failed check or install.
+write_notes() {
+    local name=$1 from=$2 to=$3 file=$NOTES_DIR/$1${4:-}.txt tmp
+    [[ "$to" =~ $TAG_RE ]] || return 0
+    [[ "$from" =~ $TAG_RE ]] || from=""
+    tmp=$NOTES_DIR/.$name${4:-}.txt.tmp
+    if {
+        printf 'to %s\nfrom %s\n' "$to" "$from"
+        notes_lines "$to"
+    } >"$tmp" 2>>"$WORK/notes-errors" && chmod 0640 "$tmp" \
+        && { [[ $EUID -ne 0 ]] || chgrp "$BURROW_USER" "$tmp"; } && mv -f "$tmp" "$file"; then
+        echo "release notes for ${from:-?} -> $to: $(grep -c '^c ' "$file" || true) changelog lines, $(grep -c '^r ' "$file" || true) release tags"
+    else
+        rm -f "$tmp"
+        echo "release notes for $to could not be written; carrying on"
+    fi
+    cat "$WORK/notes-errors" 2>/dev/null || true
+    rm -f "$WORK/notes-errors"
+    return 0
+}
+
 # put_back ACTION NAME: leave a request for the next run. As the portal's
 # user: requests/ is the portal's, and anything it put there is followed with
 # its rights only.
@@ -163,7 +225,7 @@ put_back() {
 # log. Leaves what it found in $WORK/{latest,installed,updated,message}
 # (installed: when the file exists, even empty).
 do_request() {
-    local action=$1 name=$2 conf=$3 latest head_tag prev_installed=$4
+    local action=$1 name=$2 conf=$3 latest head_tag prev_installed=$4 before=$4
     echo "=== $(now_utc) $action $name"
     REPO=$(burrow_conf_get "$conf" REPO)
     [[ -n "$REPO" ]] || fail "$conf does not name a REPO (the checkout to update); re-run the installer from the checkout"
@@ -180,6 +242,8 @@ do_request() {
         : >"$WORK/updated"
         printf '%s' "deploy/install.sh installed $(g describe --tags --match 'v*' --always HEAD 2>/dev/null || echo "the checkout")" >"$WORK/message"
         echo "deploy/install.sh was run from the checkout, at ${head_tag:-$(g describe --tags --always 2>/dev/null || echo "?") (not a release tag)}"
+        # What that install brought: from the tag recorded before it.
+        if [[ -n "$head_tag" && "$head_tag" != "$before" ]]; then write_notes "$name" "$before" "$head_tag" .last; fi
     fi
 
     echo "--- git fetch --tags"
@@ -196,6 +260,7 @@ do_request() {
         prev_installed=$head_tag
         printf '%s' "$head_tag" >"$WORK/installed"
     fi
+    write_notes "$name" "$prev_installed" "$latest"
     [[ "$action" == install ]] || return 0
 
     if [[ "$prev_installed" == "$latest" && "$head_tag" == "$latest" ]]; then
@@ -218,6 +283,7 @@ do_request() {
     printf '%s' "$latest" >"$WORK/installed"
     : >"$WORK/updated"
     printf '%s' "installed $latest" >"$WORK/message"
+    write_notes "$name" "$prev_installed" "$latest" .last
     echo "=== $(now_utc) $name is at $latest"
 }
 
@@ -268,8 +334,8 @@ main() {
     local -A want=()
 
     [[ -d "$REQ_DIR" && ! -L "$REQ_DIR" ]] || die "$REQ_DIR is not a directory: run Burrow's deploy/install.sh"
-    install -d -m 0750 "$STATUS_DIR" "$LOG_DIR"
-    if [[ $EUID -eq 0 ]]; then chgrp "$BURROW_USER" "$STATUS_DIR" "$LOG_DIR"; fi
+    install -d -m 0750 "$STATUS_DIR" "$LOG_DIR" "$NOTES_DIR"
+    if [[ $EUID -eq 0 ]]; then chgrp "$BURROW_USER" "$STATUS_DIR" "$LOG_DIR" "$NOTES_DIR"; fi
 
     exec 9>"$LOCK"
     flock 9

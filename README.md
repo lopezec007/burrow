@@ -20,7 +20,7 @@ Squirrel at `https://burrow.example.com/squirrel/`, and so on.
 | **Account** (user menu, in every app) | Your own name and colour, which every app shows you by, and your password. |
 | **Users** (admins) | Everyone who can log in, and the owners that are not people (**Virtual**). They are the users of every app. |
 | **API tokens** (admins) | What another program sends instead of logging in: a token for one app, shown once. |
-| **Updates** (admins) | What the portal and each app run, the newest release of each, and buttons to check and to install a newer one, or all of them at once. |
+| **Updates** (admins) | What the portal and each app run, the newest release of each, what a newer one changed and fixed, and buttons to check and to install it, or all of them at once. |
 
 Every app has the same title bar: the Burrow button (a menu of the apps and
 the way back here), the app's own pages, and at the far right who is logged
@@ -248,7 +248,11 @@ Packrat had no login at all), is done here once, for every app.
   password (whoever logs in next would choose it). A browser left logged in
   as an admin cannot be turned into a way to root without that password.
   Guard push access to the repositories accordingly. The portal itself runs
-  nothing privileged, see [Updates](#updates).
+  nothing privileged, see [Updates](#updates). The release notes the page
+  shows come from the same repositories and are handled as untrusted text:
+  read from git objects (never the working tree, never through a link) as
+  the checkout's owner, cut short, stripped of control characters, and shown
+  as plain text, never as markup or links.
 - **The sandbox.** The systemd unit runs the portal as an unprivileged user
   under a tight sandbox: a read-only file system apart from its own three
   directories (the self-signed certificate, the pre-migration dumps, and the
@@ -295,6 +299,32 @@ version order, not the most recent. So releasing is tagging and pushing:
 ```bash
 git tag v0.2.1 && git push origin v0.2.1
 ```
+
+**What changed and was fixed.** Once a check has found a newer release, the
+page says briefly what it brings, every release between what runs and the
+newest, newest first: in the Install confirmation, folded under each
+component in Update all's, and behind the row's **What's new**. After an
+install the row's **What changed** shows what that update brought (v0.4.1 →
+v0.5.0) until the next. The notes are each release's entry in the
+`CHANGELOG.md` at the root of the component's repository, as of the newest
+release tag (this repository's is an example, and docs/design.md, "Release
+notes", has the format), so write the entry before tagging:
+
+```markdown
+## 0.5.0 (2026-12-02)
+
+### Changed
+- One line per change, written for the person using the app.
+
+### Fixed
+- One line per fix.
+```
+
+A release without an entry is told by its release commit's subject ("0.5.0:
+a layout that fills the width; compartments as places" gives two lines), and
+the page says so; one with neither shows nothing. At most five releases, six
+lines each and 160 characters a line are shown, with "and 3 more" for the
+rest. The text is shown as plain text: no formatting, no links.
 
 **How it works.** The portal runs nothing privileged. To ask for work it
 creates an empty file `/var/lib/burrow/update/requests/<action>-<name>`
@@ -362,7 +392,11 @@ to the branch. The server's checkouts are best left to the updater. Results
 are in `/var/lib/burrow/update/status/<name>.json` (what the page shows) and
 the whole output of a component's last run in
 `/var/lib/burrow/update/log/<name>.log` (the page's **Log** button); a
-failed run says why in both.
+failed run says why in both. The release notes the updater read (from git:
+the newest tag's `CHANGELOG.md` and the release tags' commit subjects, never
+the working tree) are in `/var/lib/burrow/update/notes/`; a changelog that
+cannot be read, or is too big, is skipped, or read in part, and fails
+nothing.
 
 ```bash
 journalctl -u burrow-update           # what the updater's runs did
@@ -573,7 +607,9 @@ API says before and after the updater answers the installer's request),
 Update all of the portal and the stand-in app (given a checkout of its own):
 the portal restarting between the updater's runs, an app release that does
 not start and is put back, a portal release that does not build while the
-app's is installed all the same, and a run stopped part-way; and
+app's is installed all the same, and a run stopped part-way; release notes
+(a release with a CHANGELOG.md entry, one without, both components' in an
+Update all, and an oversized changelog of garbage that fails nothing); and
 `uninstall.sh` without and with `--purge`. It prints `ok` or `FAIL` per
 check and exits non-zero on any failure. `REHEARSE_PORT` moves it to another
 port.
@@ -591,8 +627,9 @@ released version of this module; a `go.work` in the app's checkout
 beside it instead.
 
 The version and its date live at the top of `main.go`; bump them when
-cutting a release, and tag it `v<version>`: the tag is what the Updates page
-installs and what an app's `go.mod` names.
+cutting a release, add its entry to `CHANGELOG.md`, and tag it
+`v<version>`: the tag is what the Updates page installs (and whose
+changelog it shows) and what an app's `go.mod` names.
 
 Layout:
 
@@ -601,7 +638,7 @@ main.go                     the portal: flags, Core migrations on start, HTTPS, 
 internal/portal/server/     the portal's HTTP side: its API (logging in, users, tokens, updates) and the reverse proxy
 internal/portal/store/      data access to the Core schema: users, passwords, sessions, API tokens
 internal/portal/registry/   the app registry (/etc/burrow/apps.d)
-internal/portal/updates/    asking the updater for work and reading back what came of it
+internal/portal/updates/    asking the updater for work and reading back what came of it, release notes included
 internal/tlsserve/          the HTTPS certificate (given or self-signed) and the listener that redirects plain HTTP
 static/                     the portal's own pages (login, Apps, Account, Users, API tokens, Updates)
 
@@ -620,4 +657,5 @@ deploy/rehearse/            the installers run as root in a throwaway namespace 
 cmd/devtool/                reset / fill scratch databases (`devtool reset|demo DSN [SCHEMA]`)
 e2e/                        Playwright tests (Chromium and Firefox), with a stand-in app
 docs/design.md              how it fits together, and the contract with an app
+CHANGELOG.md                what each release changed and fixed (shown by the Updates page)
 ```

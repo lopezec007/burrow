@@ -3,7 +3,8 @@ package server
 // Updates: the portal asks, the updater (a root unit of its own) does
 // (package updates). A component is the portal itself ("burrow") or an app.
 //
-//	GET  /api/updates                 admin: [{name, title, running, installed, latest, update, ahead, state, message, checked_utc, updated_utc}]
+//	GET  /api/updates                 admin: [{name, title, running, installed, latest, update, ahead, notes,
+//	                                  last_from, last_to, state, message, checked_utc, updated_utc}]
 //	POST /api/updates/check           admin: asks for a check of every component (202)
 //	POST /api/updates/{name}/install  admin: {password}, the admin's own, checked again (202);
 //	                                  409 when there is no newer release to install (update is "")
@@ -13,6 +14,7 @@ package server
 //	                                  (202); 409 when one named has none, or without names when
 //	                                  none has
 //	GET  /api/updates/{name}/log      admin: text/plain, the last run's output
+//	GET  /api/updates/{name}/notes    admin: {pending, last}: release notes (updates.Summary, or null)
 //
 // "running" is the version the component answers with now ("" when it is
 // down), "installed" the tag its checkout was left at by the last install,
@@ -21,7 +23,9 @@ package server
 // text) or nothing answers; else "". "ahead" says that what runs is newer
 // than latest: the check is older than an install (by hand, say). "state"
 // is idle, queued (asked for, not yet picked up by the updater), checking,
-// installing or failed.
+// installing or failed. "notes" says that there are release notes for the
+// update (what installing it brings, from what runs to latest); "last_from"
+// and "last_to" that there are for the last install ("" when there are none).
 //
 // Update all leaves one install request per component, the portal's first.
 // The updater installs one component per run, the portal first, and puts
@@ -45,6 +49,7 @@ func init() {
 		mux.HandleFunc("POST /api/updates/{name}/install", s.admin(s.installUpdate))
 		mux.HandleFunc("POST /api/updates/install-all", s.admin(s.installAll))
 		mux.HandleFunc("GET /api/updates/{name}/log", s.admin(s.updateLog))
+		mux.HandleFunc("GET /api/updates/{name}/notes", s.admin(s.updateNotes))
 	})
 }
 
@@ -68,6 +73,9 @@ type updateRow struct {
 	Latest     string `json:"latest"`
 	Update     string `json:"update"`
 	Ahead      bool   `json:"ahead"`
+	Notes      bool   `json:"notes"`
+	LastFrom   string `json:"last_from"`
+	LastTo     string `json:"last_to"`
 	State      string `json:"state"`
 	Message    string `json:"message"`
 	CheckedUTC string `json:"checked_utc"`
@@ -99,6 +107,10 @@ func (s *Server) updateRows(ctx context.Context) []updateRow {
 			case c > 0:
 				row.Ahead = true
 			}
+		}
+		row.Notes = s.pendingNotes(row) != nil
+		if last := s.Updates.LastNotes(c.Name); last != nil {
+			row.LastFrom, row.LastTo = last.From, last.To
 		}
 		rows = append(rows, row)
 	}
@@ -224,6 +236,39 @@ func (s *Server) installAll(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusAccepted, s.updateRows(r.Context()))
+}
+
+// pendingNotes is what installing the row's update brings: the releases
+// after what runs (or, when that does not compare, what was installed last)
+// up to latest; nil when there is no update or nothing to say about it.
+func (s *Server) pendingNotes(row updateRow) *updates.Summary {
+	if row.Update == "" {
+		return nil
+	}
+	from := row.Running
+	if _, ok := updates.Compare(from, from); !ok {
+		from = row.Installed
+	}
+	return s.Updates.PendingNotes(row.Name, from, row.Latest)
+}
+
+func (s *Server) updateNotes(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.component(r.PathValue("name"))
+	if !ok {
+		writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		Pending *updates.Summary `json:"pending"`
+		Last    *updates.Summary `json:"last"`
+	}
+	for _, row := range s.updateRows(r.Context()) {
+		if row.Name == c.Name {
+			body.Pending = s.pendingNotes(row)
+		}
+	}
+	body.Last = s.Updates.LastNotes(c.Name)
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) updateLog(w http.ResponseWriter, r *http.Request) {

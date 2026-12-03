@@ -190,12 +190,14 @@ POST   /api/users/{id}/reset-password   admin  {password?}: clears the password 
 GET    /api/tokens                 admin  [{id, app, name, created_utc, last_used_utc}]
 POST   /api/tokens                 admin  {app, name} -> {..., token}   the token is shown this once
 DELETE /api/tokens/{id}            admin
-GET    /api/updates                admin  [{name, title, running, installed, latest, update, ahead, state, message, checked_utc, updated_utc}]
+GET    /api/updates                admin  [{name, title, running, installed, latest, update, ahead, notes, last_from, last_to,
+                                          state, message, checked_utc, updated_utc}]
 POST   /api/updates/check          admin  asks for a check of every component
 POST   /api/updates/{name}/install admin  {password} (the admin's own, checked again); 409 when update is ""
 POST   /api/updates/install-all    admin  {password, names?}: Update all, an install of each named component (409 when one has
                                           no update or is being updated), or without names of each that has an update (409: none)
 GET    /api/updates/{name}/log     admin  text/plain, the last run
+GET    /api/updates/{name}/notes   admin  {pending, last}: release notes, each null or {from, to, releases, more} (see Release notes)
 ```
 
 `password` on the users routes is the caller's own, required (403 when missing
@@ -311,10 +313,11 @@ Only the file's name is ever read. Results go to
 
 (`installed` is the tag the checkout is at after the last install, by the
 updater or by hand; a field that is not known is `""`. The portal reports a
-further state, `queued`, while a request file waits to be picked up) and the
-run's output to `update/log/<name>.log`. `requests/` is the portal's
+further state, `queued`, while a request file waits to be picked up), the
+run's output to `update/log/<name>.log` and release notes to
+`update/notes/` (below). `requests/` is the portal's
 (`burrow:burrow`, 0700; the installers write there as user `burrow`);
-`status/` and `log/` are root's, readable by group `burrow`.
+`status/`, `log/` and `notes/` are root's, readable by group `burrow`.
 
 What runs (`running`, from the component's `/api/version`) is the truth;
 `latest` is only as fresh as the last check. The portal compares them by
@@ -342,6 +345,95 @@ which components it asked for is kept for the tab (sessionStorage), and when
 none is busy any more it says how each went (the version it runs, or that
 it failed: a failed install leaves the previous version running).
 
+### Release notes
+
+When the page offers an update it says, briefly, what it brings: in the
+Install confirmation, folded under each component in Update all's (a
+`<details>`, closed), and behind the row's "What's new". After an install
+the row's "What changed" shows what that update brought (from -> to) until
+the next install replaces it. Each component's notes come from its own
+repository: a `CHANGELOG.md` at its root, **read from the release tag, never
+from the working tree**. This is the format every component's changelog
+follows:
+
+```markdown
+# Changelog
+
+## 0.5.0 (2026-12-02)
+
+### Changed
+- One line per change, written for the person using the app.
+
+### Fixed
+- One line per fix.
+```
+
+- Newest release first. A release starts at a line `## X.Y.Z`: `##`, white
+  space, its tag without the `v` (a `v` is accepted; one to four numeric
+  parts, as the tags), and optionally white space and anything in brackets,
+  shown as its date. The line must be exactly that: `## 0.5.0 - 2026-12-02`
+  or `## [0.5.0]` is not a release.
+- Under it, `### Title` lines open sections (by convention *Changed* and
+  *Fixed*; whatever titles there are are shown, cut to 40 characters), each
+  holding bullets: lines starting `- ` or `* ` at the left margin. A
+  bullet's following lines that are indented continue it. Bullets before any
+  `###` belong to an untitled section.
+- A bullet is plain text: shown as written, so Markdown (`**`, `[a](b)`,
+  backticks) shows as its characters; no HTML, no links.
+- Any other `#` or `##` line ends the release (`## Unreleased`, for
+  instance, is never shown); everything else (prose, blank lines, deeper
+  headings' text, numbered lists) is ignored.
+- A release whose entry is missing, or has no bullets, is told instead by its
+  release commit's subject (`0.5.0: a layout that fills the width;
+  compartments as places`: the version and colon go, the rest is split at
+  `; `), and the page says that is what it is ("No changelog entry: this is
+  the release commit's summary"). A release neither tells anything about (a
+  subject that is the version alone) is left out, and when no release in
+  the range says anything, nothing is shown at all.
+
+What is shown is the releases after what runs (when its version does not
+compare: after the last install recorded; when neither is known, the latest
+release alone), up to the latest, newest first, each under its version and
+date. At most 5 releases, 6 bullets in each (its sections together) and 160
+characters in a bullet (cut with "…"), the rest counted honestly ("and 3
+more changes", "and 2 more releases").
+
+The updater produces the notes after each fetch, as the checkout's owner,
+from git objects alone, and they never fail a check or an install (one that
+cannot be read is skipped and the log says so):
+
+- `update/notes/<name>.txt`, written after every fetch, for the releases up
+  to the latest tag; `update/notes/<name>.last.txt`, after an install
+  (the updater's, or by hand through `installed`, when the tag changed), for
+  the releases from the tag installed before to the one installed;
+- one record per line: `to TAG`, `from TAG`, `r TAG SUBJECT` for each of the
+  newest 200 release tags up to `to` (`git for-each-ref`, the tag's commit
+  subject, cut to 300 bytes), and `c LINE` for each line of `to`'s
+  `CHANGELOG.md`: only when that is a plain file in the tag's tree (`git
+  ls-tree`: not a link, directory or submodule), and only its first 256 KiB
+  (the newest entries come first) and of each line its first 1000 bytes;
+- control characters are stripped there (`tr`), so a record cannot span
+  lines; the file is written beside and renamed into place, 0640 root:burrow.
+
+The portal (`internal/portal/updates/notes.go`) reads a notes file only when
+it is a regular file of at most 512 KiB (`lstat`: never through a link),
+ignores records it does not know, checks every tag against the release
+pattern, uses the pending notes only when their `to` is the status's
+`latest`, and cuts, as above, text it treats as untrusted: invalid UTF-8,
+control, bidirectional-override and zero-width-direction characters are
+removed and white space collapsed. `GET /api/updates` says whether there
+are notes (`notes`; `last_from`/`last_to`), and `GET
+/api/updates/{name}/notes`, behind the same admin guard, returns them:
+
+```json
+{"pending": {"from": "v0.4.1", "to": "v0.5.0", "more": 0,
+             "releases": [{"version": "0.5.0", "date": "2026-12-02", "source": "changelog|commit", "more": 0,
+                           "sections": [{"title": "Changed", "items": ["…"]}]}]},
+ "last": null}
+```
+
+The page puts every string in as text (`textContent`), never as markup.
+
 ## 4. What an app does
 
 - Serves everything relative: `href="css/app.css"`, `fetch('api/ref')`,
@@ -367,6 +459,9 @@ it failed: a failed install leaves the previous version running).
   migrations.
 - Its `deploy/install.sh` sources `/usr/local/lib/burrow/install-lib.sh`
   (so Burrow is installed first) and registers the app.
+- Keeps a `CHANGELOG.md` at the root of its repository, an entry per
+  release in the format of section 3, "Release notes", committed before the
+  release is tagged: the Updates page shows it when it offers the update.
 - Its installers are tried as root before they reach a server, without
   being root: `deploy/rehearse/rehearse.sh SCENARIO.sh` in the Burrow
   checkout runs a scenario in a throwaway namespace with its own PostgreSQL

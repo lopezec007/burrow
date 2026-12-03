@@ -230,3 +230,87 @@ func TestUpdateAll(t *testing.T) {
 		t.Fatalf("nothing should have been asked for: %q", got)
 	}
 }
+
+func TestUpdateNotes(t *testing.T) {
+	e := newEnv(t)
+	alice, _ := e.firstUser("Alice", "pw")
+	e.addApp("fake", http.HandlerFunc(echo), "TITLE=Fake")
+	write := func(dir, file, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Join(e.updDir, dir), 0o755)
+		if err := os.WriteFile(filepath.Join(e.updDir, dir, file), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake := func() jmap {
+		for _, r := range alice.list("GET", "/api/updates", nil) {
+			if r["name"] == "fake" {
+				return r
+			}
+		}
+		return nil
+	}
+
+	// Nothing known: no notes, and the endpoint says so.
+	if r := fake(); r["notes"] != false || r["last_from"] != "" || r["last_to"] != "" {
+		t.Fatalf("no notes yet: %v", r)
+	}
+	if got := alice.must(http.StatusOK, "GET", "/api/updates/fake/notes", nil); got["pending"] != nil || got["last"] != nil {
+		t.Fatalf("no notes yet: %v", got)
+	}
+
+	// A check found v9.9.0 (fake runs v9.8.7): what it brings, from what runs.
+	write("status", "fake.json", `{"name": "fake", "state": "idle", "installed": "v9.8.6", "latest": "v9.9.0", "checked_utc": "2026-11-30T19:02:11Z"}`)
+	write("notes", "fake.txt", "to v9.9.0\nfrom v9.8.6\nr v9.9.0 9.9.0: newest\nr v9.8.8 9.8.8: between\nr v9.8.7 9.8.7: what runs\nr v9.8.6 9.8.6: older\n"+
+		"c ## 9.9.0 (2026-12-02)\nc ### Fixed\nc - <b>bold</b> \x1b[2J\nc ## 9.8.8\n")
+	if r := fake(); r["notes"] != true {
+		t.Fatalf("notes: %v", r)
+	}
+	got := alice.must(http.StatusOK, "GET", "/api/updates/fake/notes", nil)
+	pending, _ := got["pending"].(map[string]any)
+	rels, _ := pending["releases"].([]any)
+	if pending["from"] != "v9.8.7" || pending["to"] != "v9.9.0" || len(rels) != 2 || got["last"] != nil {
+		t.Fatalf("pending: %v", got)
+	}
+	r0, r1 := rels[0].(map[string]any), rels[1].(map[string]any)
+	sec := r0["sections"].([]any)[0].(map[string]any)
+	if r0["version"] != "9.9.0" || r0["source"] != "changelog" || sec["title"] != "Fixed" || sec["items"].([]any)[0] != "<b>bold</b> [2J" ||
+		r1["version"] != "9.8.8" || r1["source"] != "commit" {
+		t.Fatalf("pending releases: %v", rels)
+	}
+
+	// Notes for another release than the latest known: not shown.
+	write("notes", "fake.txt", "to v9.8.9\nr v9.8.9 9.8.9: older check\n")
+	if r := fake(); r["notes"] != false {
+		t.Fatalf("stale notes: %v", r)
+	}
+	// Nothing newer than what runs: no pending notes, whatever the file says.
+	write("status", "fake.json", `{"name": "fake", "state": "idle", "installed": "v9.8.7", "latest": "v9.8.7"}`)
+	write("notes", "fake.txt", "to v9.8.7\nr v9.8.7 9.8.7: what runs\n")
+	if r := fake(); r["notes"] != false {
+		t.Fatalf("no update: %v", r)
+	}
+
+	// The last install's notes: from -> to on the row, the notes from the endpoint.
+	write("notes", "fake.last.txt", "to v9.8.7\nfrom v9.8.6\nr v9.8.7 9.8.7: what runs; and a fix\nr v9.8.6 9.8.6: older\n")
+	if r := fake(); r["last_from"] != "v9.8.6" || r["last_to"] != "v9.8.7" {
+		t.Fatalf("last: %v", r)
+	}
+	got = alice.must(http.StatusOK, "GET", "/api/updates/fake/notes", nil)
+	if last, _ := got["last"].(map[string]any); last["to"] != "v9.8.7" || len(last["releases"].([]any)) != 1 || got["pending"] != nil {
+		t.Fatalf("last: %v", got)
+	}
+	// An unreadable notes file (a directory there) is no notes and no error.
+	os.Remove(filepath.Join(e.updDir, "notes", "fake.last.txt"))
+	os.Mkdir(filepath.Join(e.updDir, "notes", "fake.last.txt"), 0o755)
+	if r := fake(); r["last_to"] != "" {
+		t.Fatalf("unreadable: %v", r)
+	}
+
+	// The same guard as the rest of the updates API.
+	alice.must(http.StatusNotFound, "GET", "/api/updates/nosuch/notes", nil)
+	alice.must(http.StatusNotFound, "GET", "/api/updates/..%2fstatus/notes", nil)
+	bob, _ := e.person(alice, "Bob", "b")
+	bob.must(http.StatusForbidden, "GET", "/api/updates/fake/notes", nil)
+	e.browser().must(http.StatusUnauthorized, "GET", "/api/updates/fake/notes", nil)
+}

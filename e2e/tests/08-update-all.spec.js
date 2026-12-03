@@ -65,7 +65,8 @@ test('Update all: the portal first, through its restart, and one failure does no
   await expect(dialog).toContainText('Update 2 components?');
   await expect(dialog.locator('#update-all-list li')).toHaveText([`Burrow ${PORTAL_VERSION} → ${PORTAL_NEXT}`, 'Fake v1.3.0 → v1.4.0']);
   await expect(dialog).toContainText('One after the other, Burrow first');
-  await expect(dialog).toContainText('If one fails, the others still go ahead');
+  await expect(dialog).toContainText('One failing does not stop the others');
+  await expect(dialog.locator('.notes-fold')).toHaveCount(0); // no release notes known: nothing said about them
   await expect(dialog.locator('.modal-foot .primary')).toHaveText('Install 2 updates');
   await shot(page, 'confirm');
   await page.locator('#update-all-password').fill('not it');

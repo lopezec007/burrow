@@ -52,12 +52,14 @@ export const api = {
   createToken: (app, name) => req('POST', 'api/tokens', { app, name }),
   deleteToken: (id) => req('DELETE', `api/tokens/${id}`),
 
-  // Updates: [{name, title, running, installed, latest, update, ahead, state, message, checked_utc, updated_utc}]
+  // Updates: [{name, title, running, installed, latest, update, ahead, notes, last_from, last_to, state, message, checked_utc, updated_utc}]
   updates: () => req('GET', 'api/updates'),
   checkUpdates: () => req('POST', 'api/updates/check'),
   install: (name, password) => req('POST', `api/updates/${name}/install`, { password }),
   // Update all: an install of each named component (each must have a newer release).
   installAll: (names, password) => req('POST', 'api/updates/install-all', { names, password }),
+  // Release notes: {pending, last}, each null or {from, to, releases, more} (internal/portal/updates/notes.go).
+  updateNotes: (name) => req('GET', `api/updates/${name}/notes`),
   /** The output of the component's last run, as text. */
   async updateLog(name) {
     const res = await fetch(`api/updates/${name}/log`);

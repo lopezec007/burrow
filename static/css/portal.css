@@ -71,6 +71,23 @@ main.page-login { align-items: flex-start; }
 .update-all-list { margin: 0 0 4px; padding-left: 20px; line-height: 1.7; }
 .update-all-list .mono { font-family: var(--mono); font-size: 12.5px; }
 
+/* Release notes: what an update brings (both confirmations, What's new / What changed). */
+.notes-box { display: flex; flex-direction: column; gap: 6px; }
+.notes-lead { margin: 0; font-weight: 600; }
+.notes-fold { line-height: 1.45; margin: 0 0 4px; }
+.notes-fold > summary { cursor: pointer; color: var(--accent); width: max-content; max-width: 100%; }
+.notes-fold > .release-notes { margin-top: 4px; }
+.release-notes {
+  max-height: 40vh; overflow: auto; padding: 8px 12px; background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: 13px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.release-notes .release + .release { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.release-notes h3 { margin: 0; font-size: 13px; font-family: var(--mono); }
+.release-notes h3 .muted { font-family: var(--font); font-weight: 400; }
+.release-notes h4 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
+.release-notes ul { margin: 2px 0 0; padding-left: 18px; }
+.release-notes .notes-source, .release-notes .notes-more { margin: 2px 0 0; color: var(--fg-muted); font-size: 12.5px; font-style: italic; }
+
 .update-log {
   margin: 0; padding: 10px 12px; max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word;
   font-family: var(--mono); font-size: 12.5px; line-height: 1.4; background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius);

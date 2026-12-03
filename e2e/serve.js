@@ -14,7 +14,7 @@ const root = join(import.meta.dirname, '..');
 
 const apps = join(DIR, 'apps.d');
 const update = join(DIR, 'update');
-for (const d of [apps, join(update, 'requests'), join(update, 'status'), join(update, 'log')]) mkdirSync(d, { recursive: true });
+for (const d of [apps, join(update, 'requests'), join(update, 'status'), join(update, 'log'), join(update, 'notes')]) mkdirSync(d, { recursive: true });
 
 const go = (...args) => execFileSync('go', args, { cwd: root, stdio: 'inherit' });
 go('run', './cmd/devtool', 'reset', DSN, SCHEMA);
@@ -87,6 +87,10 @@ async function restartPortal(version) {
 // what the app runs, and it is checked. As the real one, it takes all the
 // requests there are, the portal's first, and runs them one after the other
 // up to an install: what comes after that is put back for its next run.
+// Release notes are left as the real one leaves them (notes/<name>.txt after
+// each fetch, <name>.last.txt after an install), their records ("r TAG
+// SUBJECT", "c LINE") being what the file <name>.notes says: a test writes
+// what the tags and the CHANGELOG.md would have said.
 const LATEST = { fake: 'v1.1.0', burrow: portal };
 const latestOf = (name) => {
   try { return readFileSync(join(DIR, `${name}.latest`), 'utf8').trim() || LATEST[name]; } catch { return LATEST[name]; }
@@ -100,23 +104,34 @@ function status(name, patch) {
   writeFileSync(`${file}.tmp`, JSON.stringify(last[name]));
   renameSync(`${file}.tmp`, file); // atomically, as the real one does
 }
+function notes(name, from, to, suffix = '') {
+  let records = '';
+  try { records = readFileSync(join(DIR, `${name}.notes`), 'utf8'); } catch { /* none: no tags' subjects, no changelog */ }
+  const file = join(update, 'notes', `${name}${suffix}.txt`);
+  writeFileSync(`${file}.tmp`, `to ${to}\nfrom ${from}\n${records}`);
+  renameSync(`${file}.tmp`, file);
+}
 async function handle(action, name) {
   const log = join(update, 'log', `${name}.log`);
   if (action === 'check' || action === 'installed') {
     writeFileSync(log, `==> ${action} ${name}\n`);
     const patch = {};
     if (action === 'installed') {
+      const before = installed[name];
       installed[name] = name === 'fake' ? `v${existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : '1.0.0'}` : portal;
+      if (installed[name] !== before) notes(name, before, installed[name], '.last');
       Object.assign(patch, { installed: installed[name], updated_utc: now(), message: `deploy/install.sh installed ${installed[name]}` });
     }
     status(name, { state: 'checking', message: '', ...patch });
     await sleep(500);
     appendFileSync(log, `latest tag: ${latestOf(name)}\n`);
+    notes(name, installed[name], latestOf(name));
     status(name, { state: 'idle', latest: latestOf(name), checked_utc: now() });
     return;
   }
   const latest = latestOf(name);
   writeFileSync(log, `==> installing ${name} ${latest}\n`);
+  notes(name, installed[name], latest);
   status(name, { state: 'installing', latest, message: '' });
   await sleep(2000); // longer than the page's quick poll (1.5s), so that it sees it, as it would a real build
   if (existsSync(join(DIR, `${name}.fail`))) {
@@ -126,6 +141,7 @@ async function handle(action, name) {
   }
   if (name === 'fake') writeFileSync(versionFile, latest.slice(1));
   if (name === 'burrow') await restartPortal(latest);
+  notes(name, installed[name], latest, '.last');
   installed[name] = latest;
   appendFileSync(log, `built dist/${name}\ninstalled ${latest}\n`);
   status(name, { state: 'idle', installed: latest, latest, checked_utc: now(), updated_utc: now(), message: `installed ${latest}` });

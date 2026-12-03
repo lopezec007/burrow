@@ -169,7 +169,7 @@ mv -f "$BURROW_ETC/.burrow.conf.tmp" "$CONF_DST"
 # unit also declares as its state directories).
 install -d -m 0750 -o root -g "$SVC_USER" "$STATE_DIR" "$UPDATE_DIR"
 install -d -m 0700 -o "$SVC_USER" -g "$SVC_USER" "$STATE_DIR/tls" "$STATE_DIR/backups" "$UPDATE_DIR/requests"
-install -d -m 0750 -o root -g "$SVC_USER" "$UPDATE_DIR/status" "$UPDATE_DIR/log"
+install -d -m 0750 -o root -g "$SVC_USER" "$UPDATE_DIR/status" "$UPDATE_DIR/log" "$UPDATE_DIR/notes"
 
 # --- 9. Units and service ----------------------------------------------------
 units=()

@@ -18,13 +18,21 @@
 // restarts on the way, and the page carries on. Which components this page
 // asked for is kept for the tab (sessionStorage), so that a reload after the
 // portal's restart still says how the whole of it went.
+//
+// Release notes: what an update brings, from each release's entry in the
+// component's CHANGELOG.md (or, without one, its release commit's subject,
+// and the page says so), as the updater read them from the latest tag. They
+// are shown in both confirmations and behind the row's "What's new" before
+// an install, and behind "What changed" after one, until the next. The
+// server has already cut them short; they are untrusted text, put on the
+// page as text only.
 
 import { el, toast, fmtAgo, fmtStamp } from '../../_ui/js/util.js';
 import { modal } from '../../_ui/js/widgets.js';
 import { icon } from '../../_ui/js/icons.js';
 import { api } from '../api.js';
 
-const COLS = 'minmax(130px, 1.2fr) 110px 110px minmax(220px, 3fr) 130px 190px';
+const COLS = 'minmax(130px, 1.2fr) 110px 110px minmax(220px, 3fr) 130px 290px';
 const BUSY = new Set(['queued', 'checking', 'installing']);
 // When the page opens, a check older than this is made again; and one older
 // than a minute when what runs is newer than what it found (installed by
@@ -58,6 +66,31 @@ function describe(r) {
   if (r.update) return { cls: 'new', text: 'Update available' };
   if (r.ahead) return { cls: '', text: 'Newer than latest', note: `${r.running} is newer than the latest known release (${r.latest}): check for updates.` };
   return { cls: 'ok', text: 'Up to date' };
+}
+
+/** "and 3 more changes": an honest count of what is not shown. */
+const more = (n, what) => (n > 0 ? el('p', { class: 'notes-more' }, `and ${n} more ${what}${n === 1 ? '' : 's'}`) : null);
+
+/**
+ * Release notes (the server's summary: {from, to, releases: [{version, date,
+ * source, sections: [{title, items}], more}], more}), as text, newest first.
+ */
+function notesView(sum) {
+  return el('div', { class: 'release-notes' },
+    sum.releases.map((rel) => el('section', { class: 'release', dataset: { version: rel.version, source: rel.source } },
+      el('h3', {}, `v${rel.version}`, rel.date ? el('span', { class: 'muted' }, ` ${rel.date}`) : null),
+      rel.source === 'commit' ? el('p', { class: 'notes-source' }, 'No changelog entry: this is the release commit’s summary.') : null,
+      rel.sections.map((s) => [
+        s.title ? el('h4', {}, s.title) : null,
+        el('ul', {}, s.items.map((it) => el('li', {}, it))),
+      ]),
+      more(rel.more, 'change'))),
+    more(sum.more, 'release'));
+}
+
+/** A component's release notes from the server, or null (none, or not to be had: never an error). */
+async function loadNotes(name) {
+  try { return await api.updateNotes(name); } catch { return null; }
 }
 
 /** Is what the page knows about this row old enough to ask the updater again? */
@@ -125,6 +158,9 @@ export async function mount(ctx) {
             class: 'primary install', onClick: () => install(r),
             title: `Fetch the releases again, then check out the newest (${r.update}, unless a newer one has been tagged since), build it and run its installer on the server`,
           }, `Install ${r.update}`) : null,
+          // What the update brings, before; what the last one brought, after.
+          r.notes && r.update ? el('button', { class: 'notes', onClick: () => showNotes(r), title: `What ${r.update} brings, from the release notes` }, 'What’s new')
+            : r.last_to ? el('button', { class: 'notes', onClick: () => showNotes(r), title: `What the last update (${r.last_from || '?'} → ${r.last_to}) brought` }, 'What changed') : null,
           el('button', { class: 'log', onClick: () => showLog(r), title: 'The output of the last check or install' }, 'Log')));
     }));
     notice.hidden = !lost;
@@ -209,11 +245,11 @@ export async function mount(ctx) {
    * the admin's password, once more. send(password) asks the server and
    * returns the rows; the dialog stays open on a wrong password.
    */
-  function confirmInstall({ id, passwordId, title, paras, label, send }) {
+  function confirmInstall({ id, passwordId, title, paras, label, send, narrow = true }) {
     const password = el('input', { type: 'password', id: passwordId, autocomplete: 'current-password' });
     const error = el('p', { class: 'login-error', role: 'alert', hidden: true });
     const m = modal({
-      title, narrow: true,
+      title, narrow,
       body: el('form', { class: 'login-form', onSubmit: (e) => e.preventDefault() },
         ...paras,
         el('input', { type: 'text', autocomplete: 'username', value: ctx.user.name, hidden: true, 'aria-hidden': 'true', tabindex: '-1' }),
@@ -240,12 +276,15 @@ export async function mount(ctx) {
     password.focus();
   }
 
-  function install(r) {
+  async function install(r) {
+    const notes = r.notes ? (await loadNotes(r.name))?.pending : null;
     confirmInstall({
       id: 'install-dialog', passwordId: 'install-password', title: `Install ${r.title} ${r.update}?`, label: `Install ${r.update}`,
+      narrow: !notes,
       paras: [
         el('p', {}, `${r.title} runs ${r.running || 'nothing (it is not answering)'}. The server fetches the releases again and checks out the newest, ${r.update} (or a newer one, if one has been tagged since the last check), builds it and runs its installer, as `,
           el('code', {}, 'git pull && sudo deploy/install.sh'), ' would by hand.'),
+        notes ? el('div', { class: 'notes-box' }, el('p', { class: 'notes-lead' }, 'What’s new'), notesView(notes)) : null,
         el('p', {}, r.name === 'burrow'
           ? 'Burrow restarts: every app is unreachable for a few seconds, and nobody is logged out.'
           : `${r.title} restarts, after backing up its data if the new version changes how it is stored.`),
@@ -264,25 +303,34 @@ export async function mount(ctx) {
     confirmAll();
   }
 
-  /** One confirmation for all of them: each component, from what it runs to what it gets. */
-  function confirmAll() {
+  /**
+   * One confirmation for all of them: each component, from what it runs to
+   * what it gets, its release notes folded under it.
+   */
+  async function confirmAll() {
     const todo = installable();
     if (!todo.length) return;
     const self = todo.find((r) => r.name === 'burrow');
+    const notes = await Promise.all(todo.map(async (r) => (r.notes ? (await loadNotes(r.name))?.pending : null)));
+    const count = (s) => s.releases.length + s.more;
     confirmInstall({
       id: 'update-all-dialog', passwordId: 'update-all-password',
       title: todo.length === 1 ? `Update ${todo[0].title}?` : `Update ${todo.length} components?`,
       label: todo.length === 1 ? `Install ${todo[0].update}` : `Install ${todo.length} updates`,
+      narrow: !notes.some(Boolean),
       paras: [
-        el('ul', { class: 'update-all-list', id: 'update-all-list' }, todo.map((r) => el('li', { dataset: { name: r.name } },
-          el('strong', {}, r.title), ' ', el('span', { class: 'mono' }, r.running || 'not running'), ' → ', el('span', { class: 'mono' }, r.update)))),
-        el('p', {}, `One after the other${self && todo.length > 1 ? ', Burrow first' : ''}: for each, the server fetches the releases again, checks out the newest (the one above, or a newer one if it has been tagged since the last check), builds it and runs its installer, as `,
-          el('code', {}, 'git pull && sudo deploy/install.sh'), ' would by hand.'),
-        el('p', {}, [
-          self ? 'Burrow restarts on the way: every app is unreachable for a few seconds, nobody is logged out, and this page carries on by itself. ' : '',
-          todo.some((r) => r.name !== 'burrow') ? 'Each app restarts, after backing up its data if its new version changes how it is stored. ' : '',
-          todo.length > 1 ? 'If one fails, the others still go ahead; each row says how its own install went, and one that failed runs what it ran before.' : '',
-        ].join('').trim()),
+        el('ul', { class: 'update-all-list', id: 'update-all-list' }, todo.map((r, i) => el('li', { dataset: { name: r.name } },
+          el('strong', {}, r.title), ' ', el('span', { class: 'mono' }, r.running || 'not running'), ' → ', el('span', { class: 'mono' }, r.update),
+          notes[i] ? el('details', { class: 'notes-fold' },
+            el('summary', {}, 'What’s new', el('span', { class: 'muted' }, ` (${count(notes[i])} release${count(notes[i]) === 1 ? '' : 's'})`)),
+            notesView(notes[i])) : null))),
+        el('p', {}, `One after the other${self && todo.length > 1 ? ', Burrow first' : ''}, each as `,
+          el('code', {}, 'git pull && sudo deploy/install.sh'), ' would by hand, to the release above or a newer one tagged since. ',
+          [
+            self ? 'Burrow restarts on the way (apps unreachable for a few seconds; this page carries on). ' : '',
+            todo.some((r) => r.name !== 'burrow') ? 'An app backs up its data first if its storage changes. ' : '',
+            todo.length > 1 ? 'One failing does not stop the others, and runs what it ran before.' : '',
+          ].join('').trim()),
       ],
       send: async (password) => {
         const names = todo.map((r) => r.name);
@@ -292,6 +340,22 @@ export async function mount(ctx) {
         return got;
       },
     });
+  }
+
+  /** What's new (the update not installed yet) and what changed (the last update), as far as either is known. */
+  async function showNotes(r) {
+    const got = await loadNotes(r.name);
+    const pending = r.update ? got?.pending : null, last = got?.last;
+    const parts = [];
+    if (pending) parts.push(el('div', { class: 'notes-box', id: 'notes-pending' },
+      el('p', { class: 'notes-lead' }, `What ${r.update} brings, over ${r.running || 'what ran last'}`), notesView(pending)));
+    if (last) parts.push(el('div', { class: 'notes-box', id: 'notes-last' },
+      el('p', { class: 'notes-lead' }, last.from ? `The last update, ${last.from} → ${last.to}` : `The last update, to ${last.to}`), notesView(last)));
+    modal({
+      title: pending ? `${r.title}: what’s new` : `${r.title}: what changed`,
+      body: parts.length ? parts : el('p', {}, 'There are no release notes for this.'),
+      actions: [{ label: 'Close', primary: true }],
+    }).el.id = 'notes-dialog';
   }
 
   function showLog(r) {
