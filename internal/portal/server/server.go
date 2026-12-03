@@ -1,5 +1,5 @@
 // Package server is the portal's HTTP side: its own JSON API under /api/
-// (logging in, users, API tokens, updates), the reverse proxy that puts
+// (logging in, users, phones, API tokens, updates), the reverse proxy that puts
 // each registered app under /<app>/, and the portal's pages for everything
 // else.
 //
@@ -11,7 +11,8 @@
 //     clears a nullable field.
 //   - Logging in and GET /api/version and /api/session need no session;
 //     everything else does, and managing users, tokens and updates needs an
-//     admin.
+//     admin. The /api/device routes are a signed-in phone's, and go by its
+//     token instead (devices.go).
 //   - A request that changes something is refused (403) when the browser
 //     says it comes from another site. That holds for the proxied apps too,
 //     so they do not repeat it.
@@ -126,7 +127,9 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		})
 		s.apiMux = web.Gzip(mux)
 	})
-	if crossSite(r) {
+	// The device routes go by a bearer token alone, never by the cookie:
+	// there is nothing there for a page of another site to ride on.
+	if !devicePath(r.URL.Path) && crossSite(r) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request refused"})
 		return
 	}

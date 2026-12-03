@@ -9,7 +9,8 @@ package store
 // (SetFirstPassword). Passwords have no rules beyond not being empty, and
 // are stored as argon2id hashes. A session is a random token held in the
 // browser's cookie; the database keeps only its SHA-256, and the session
-// ends once unused for SessionIdle, or on logout.
+// ends once unused for SessionIdle, or on logout. (A phone's sign-in is
+// kept the same way, in devices.go.)
 
 import (
 	"context"
@@ -224,7 +225,9 @@ func (s *Store) SetFirstPassword(ctx context.Context, userID int64, pw string) e
 }
 
 // ChangePassword replaces a logged-in user's password after checking the
-// current one, and ends their other sessions (keepToken's stays).
+// current one, and ends their other sessions (keepToken's stays) and signs
+// out every phone of theirs: whoever knew the old password, or holds a
+// phone that was signed in with it, is out.
 func (s *Store) ChangePassword(ctx context.Context, userID int64, current, next, keepToken string) error {
 	if err := checkNewPassword(next); err != nil {
 		return err
@@ -247,7 +250,10 @@ func (s *Store) ChangePassword(ctx context.Context, userID int64, current, next,
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM User_Sessions WHERE User_ID = $1 AND Token_Hash <> $2`, userID, tokenHash(keepToken))
+		if _, err := tx.Exec(ctx, `DELETE FROM User_Sessions WHERE User_ID = $1 AND Token_Hash <> $2`, userID, tokenHash(keepToken)); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM Devices WHERE User_ID = $1`, userID)
 		return err
 	})
 }

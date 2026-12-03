@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Burrow is reached over HTTPS and nothing else: the password and the
+     tokens never travel in the clear. The portal's certificate must come
+     from an authority the system trusts; certificates the user installed
+     are not trusted. (The debug build has its own, looser file for a portal
+     run without TLS on the developer's machine: src/debug/res/xml.) -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

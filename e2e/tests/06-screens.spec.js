@@ -7,7 +7,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { logIn } from '../helpers.js';
+import { ALEX, logIn } from '../helpers.js';
 
 const DIR = process.env.BURROW_E2E_SHOTS;
 
@@ -23,7 +23,7 @@ for (const scheme of ['light', 'dark']) {
     await page.goto('/');
     await expect(page.locator('#login-title')).toBeVisible();
     await shot('login');
-    await logIn(page);
+    const alex = await logIn(page);
     await page.goto('/');
     await expect(page.locator('.app-tile').first()).toBeVisible();
     await shot('apps');
@@ -37,9 +37,15 @@ for (const scheme of ['light', 'dark']) {
     await page.goto('/#/updates');
     await expect(page.locator('#updates-table .row').nth(1)).toBeVisible();
     await shot('updates');
+    // The account page with a phone signed in (and signed out again after the picture).
+    const phone = await (await page.request.post('/api/auth/device', { data: { user_id: alex.id, password: ALEX.password, name: 'Pixel 9' } })).json();
+    const device = { Authorization: `Bearer ${phone.token}` };
+    await page.request.post('/api/device/tokens', { headers: device, data: { app: 'fake' } });
     await page.goto('/#/account');
     await expect(page.locator('#account-name')).toBeVisible();
+    await expect(page.locator('#device-list .device')).toHaveCount(1);
     await shot('account');
+    await page.request.delete('/api/device', { headers: device });
     await page.goto('/fake/');
     await expect(page.locator('#hello')).toBeVisible();
     await page.locator('#btn-burrow').click();

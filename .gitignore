@@ -12,3 +12,15 @@ e2e/playwright-report/
 go.work
 go.work.sum
 /dev/
+
+# Android app
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+android/keystore.properties
+android/*.jks
+android/.kotlin/
+android/.idea/
+*.apk
+*.aab

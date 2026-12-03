@@ -5,6 +5,15 @@ page shows the entries between what runs and the newest release when it
 offers an update; docs/design.md ("Release notes") has the format, which
 every app's CHANGELOG.md follows too.
 
+## 0.6.0 (2026-12-03)
+
+### Changed
+- There is a Burrow app for Android: sign in on the phone once, and the suite's Android apps use your account instead of each needing an address and an API token.
+- Account lists the phones you are signed in on, each with a Sign out button that cuts off the phone and every app on it.
+- Changing your password signs your phones out as well as your other browsers; so does an admin resetting it.
+- An app on a signed-in phone reaches its server as you, the way your browser does, and only the one app it was let in to.
+- The Android app uses no Google Play Services (it is for GrapheneOS), and its build fails if one is ever added.
+
 ## 0.5.0 (2026-12-02)
 
 ### Changed

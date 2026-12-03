@@ -62,18 +62,32 @@ addresses it as `current_schema()`.Schema_Migrations, never unqualified.
 Users         ID smallserial PK, Name varchar(127) UNIQUE, Color char(7) NULL ('#rrggbb'),
               Is_Virtual bool, Is_Admin bool, Password_Hash varchar(255) NULL (argon2id PHC)
               CK: not (Is_Virtual and (Password_Hash is not null or Is_Admin))
-              trigger: making a user virtual clears the password and admin flag and deletes their sessions
+              trigger: making a user virtual clears the password and admin flag and deletes their sessions and devices
 User_Sessions Token_Hash bytea PK (SHA-256 of the cookie token), User_ID -> Users ON DELETE CASCADE,
               Created_UTC, Last_Seen_UTC
 API_Tokens    ID serial PK, App varchar(31), Name varchar(63), UNIQUE (App, Name),
               Token_Hash bytea UNIQUE, Created_UTC, Last_Used_UTC NULL
+Devices       ID serial PK, User_ID -> Users ON DELETE CASCADE, Name varchar(63) (what the phone calls itself),
+              Token_Hash bytea UNIQUE (SHA-256 of the device's token), Created_UTC, Last_Seen_UTC      (migration 0002)
+Device_App_Tokens  Device_ID -> Devices ON DELETE CASCADE, App varchar(31), PK (Device_ID, App),
+              Token_Hash bytea UNIQUE, Created_UTC, Last_Used_UTC NULL
 UTC_Now()     as in Squirrel
 ```
+
+A device is a phone the Burrow app has signed a user in on: a session of
+another shape. It holds a token of its own (`bd_...`, good for the portal's
+`/api/device` routes and nothing else) and mints, for each app of the suite
+that the phone uses, an app token (`ba_...`) that is the user at that one app
+(section 3, "Proxying"). Only the SHA-256 of either is kept. A device lasts
+as a session does: until unused for 60 days (using any of its tokens is a
+use), until it is signed out (on the phone, or under Account in the portal),
+and until its user's password is changed or reset, or the user is made
+virtual or deleted. Its app tokens go with it.
 
 `burrow_apps` gets `USAGE` on `Core`, and on `Core.Users`
 `SELECT (ID, Name, Color, Is_Virtual, Is_Admin)` and `REFERENCES (ID)`: apps
 read users and point foreign keys at them, and cannot see password hashes,
-sessions or tokens, nor change a user. The grants are made by the Core
+sessions, devices or tokens, nor change a user. The grants are made by the Core
 migration itself, inside a `DO` block that skips them when the role does not
 exist (scratch and test databases).
 
@@ -138,7 +152,7 @@ var FS fs.FS   // css/..., js/... : the shared front end (section 5)
 
 // github.com/lopezec007/burrow/app
 type Identity struct {
-    Auth   string // "session", "token" or "dev"
+    Auth   string // "session" (a logged-in browser, or an app on a signed-in phone), "token" or "dev"
     UserID int64  // the logged-in user; 0 for a token
     Token  string // the API token's name; "" for a session
 }
@@ -162,7 +176,7 @@ redirects plain HTTP) is the portal's alone.
 
 | Path | |
 |---|---|
-| `/` | The portal's page (hash router): `#/apps` (the launcher), `#/account`, and for admins `#/users`, `#/tokens`, `#/updates`. Without a session it shows the login page. `?next=/squirrel/` is where to go after logging in (the fragment the browser carried over is appended). |
+| `/` | The portal's page (hash router): `#/apps` (the launcher), `#/account` (your name, colour and password, and the phones you are signed in on), and for admins `#/users`, `#/tokens`, `#/updates`. Without a session it shows the login page. `?next=/squirrel/` is where to go after logging in (the fragment the browser carried over is appended). |
 | `/api/...` | The portal's API (below). |
 | `/_ui/...`, `/css/...`, `/js/...` | The shared front end and the portal's own files. |
 | `/<app>` | 308 to `/<app>/`. |
@@ -181,12 +195,22 @@ POST   /api/auth/login             {user_id, password}          as in Squirrel 0
 POST   /api/auth/first-password    {user_id, password}
 POST   /api/auth/first-user        {name, password}
 POST   /api/auth/logout
-POST   /api/auth/password          {current_password, new_password}
+POST   /api/auth/password          {current_password, new_password}      other sessions end, and every phone is signed out
+POST   /api/auth/device            {user_id, password, name} -> 201 {token, device, user}   signs a phone in: the password is checked
+                                          as a login's (same limiter; 401, 429), no cookie is set; name is what the phone calls
+                                          itself (1 to 63 characters); device = {id, name, created_utc, last_seen_utc, apps: [name]}
+GET    /api/device                 device  {device, user: {id,name,color,is_admin}, apps (as the session's), burrow}
+POST   /api/device/tokens          device  {app} -> {app, token}: this device's token for the app, replacing the one before
+                                          (404 {"error": "no such app"} when it is not installed)
+DELETE /api/device/tokens/{app}    device  204, also when there was none
+DELETE /api/device                 device  204: signs the phone out; its app tokens go with it
+GET    /api/devices                your own phones [{id, name, created_utc, last_seen_utc, apps: [name]}]
+DELETE /api/devices/{id}           signs one of them out (204; 404 when it is not yours)
 GET    /api/users                  every user {id,name,color,is_virtual,is_admin,has_password}
 POST   /api/users                  admin  {name, color?, is_virtual?, is_admin?, password?}
 PATCH  /api/users/{id}             admin  partial (+ password?); anyone may PATCH their own name and color
 DELETE /api/users/{id}             admin  409 when an app's rows refer to the user
-POST   /api/users/{id}/reset-password   admin  {password?}: clears the password and sessions; the user chooses a new one at the next login
+POST   /api/users/{id}/reset-password   admin  {password?}: clears the password, sessions and devices; the user chooses a new one at the next login
 GET    /api/tokens                 admin  [{id, app, name, created_utc, last_used_utc}]
 POST   /api/tokens                 admin  {app, name} -> {..., token}   the token is shown this once
 DELETE /api/tokens/{id}            admin
@@ -205,6 +229,17 @@ or wrong, through the login limiter) when the request makes someone an admin
 or resets an admin's password: otherwise an admin's cookie alone could mint an
 admin whose password it knows and get past the check on installing.
 
+The routes marked *device* are a signed-in phone's: they take
+`Authorization: Bearer <the device's token>` and nothing else (a session
+cookie is not looked at there, and the cross-site check below passes them
+by: there is no cookie for another site's page to ride on). Without a live
+device's token they answer `401 {"error": "not signed in"}` with
+`WWW-Authenticate: Bearer`. A device's token in turn opens nothing else: the
+rest of this API goes by the session cookie alone, and the apps take only
+the app tokens a device mints. That is what the Burrow app for Android is
+built on: it signs in once and hands each of the suite's apps on the phone
+the token for its own app.
+
 Errors are `{"error": "message"}` with Squirrel's status codes. A request that
 changes something is refused (403) when the browser says it comes from
 another site (`Sec-Fetch-Site`, `Origin`); this covers the proxied apps too,
@@ -221,6 +256,15 @@ like the server (`BURROW_DATABASE_URL`, `BURROW_SCHEMA`). `burrow -version`.
    naming the app, or JSON for `/api/` paths).
 2. Who is asking:
    - a session cookie: `X-Burrow-Auth: session`, `X-Burrow-User: <id>`;
+   - `Authorization: Bearer <app token>`, a token a signed-in phone minted
+     for this app (`ba_...`), on any path of the app: the device's user,
+     told to the app exactly as a session is (`X-Burrow-Auth: session`,
+     `X-Burrow-User: <id>`); the `Authorization` header is not passed on,
+     and there is no cross-site question. One that is no longer good (the
+     phone was signed out, it is another app's, or it is the device's own
+     `bd_...` token) is `401 {"error": "not signed in"}` with
+     `WWW-Authenticate: Bearer`, whatever cookie came with it: never a
+     redirect, and never a fall back on the cookie;
    - `Authorization: Bearer <token>` on one of the app's `TOKEN_PATHS`, the
      token being one issued for that app: `X-Burrow-Auth: token`,
      `X-Burrow-Token: <name>`, and the `Authorization` header is not passed on;
@@ -446,6 +490,11 @@ The page puts every string in as text (`textContent`), never as markup.
 - Wraps its API in `app.Guard`. `-dev-user <name>` (`<APP>_DEV_USER`) makes
   every request that Core user, for `make run` and the e2e tests, where
   there is no portal.
+- Takes `Identity.Auth == "session"` to mean a user is asking, and does not
+  ask how: it is a logged-in browser or an app on a signed-in phone (the
+  suite's Android apps, let in through the Burrow app), and the portal tells
+  both the same way. Nothing in an app changes for its phone app to come in
+  as a user; no `TOKEN_PATHS` entry is needed for it either.
 - Serves `GET /api/version` `{version, date, build, ...}` without an identity
   and `GET /api/me` `{"user": {id, name, color, is_admin}}` (the identity's
   user; 401 for a token).
@@ -637,3 +686,20 @@ old id, users' ids rewritten, and sets the sequences. It prints who became
 whom, and refuses a schema that already holds items. The SQLite file is
 copied to the backup directory first and is otherwise left where it was: it
 is the way back.
+
+## 8. Phones (0.6.0)
+
+Some of the apps have Android apps. They do not log in themselves: the
+Burrow app for Android signs the phone in (a device, section 2), and hands
+each of them the app token for its own app (section 3, "Proxying"), once
+the user has let that app in. What the Burrow app and those apps say to
+each other on the phone, and everything else about it, is in
+[android.md](android.md); the project is `android/`.
+
+For an app's server this changes nothing (section 4): the phone's requests
+come through the portal as the user's. What it does ask is that the phone's
+API be behind the portal at all. Planner's is (`TOKEN_PATHS="/api/"`
+remains for the API token an older phone app sends); Tracker's phones still
+talk to its own port and Magpie's to `magpie serve`, and until those are
+served under `/tracker/` and `/magpie/` their Android apps have nothing to
+ask Burrow for.

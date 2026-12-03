@@ -1,6 +1,6 @@
 // Package store is the portal's data access layer over the Core schema:
-// the users, their passwords and sessions (auth.go, users.go) and the API
-// tokens (tokens.go).
+// the users, their passwords and sessions (auth.go, users.go), their
+// signed-in phones (devices.go) and the API tokens (tokens.go).
 //
 // Methods take a context and return ErrNotFound, a *ValidationError (the
 // caller sent something wrong; 400) or a *ConflictError (the request is

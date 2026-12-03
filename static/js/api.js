@@ -37,6 +37,11 @@ export const api = {
   logout: () => req('POST', 'api/auth/logout'),
   changePassword: (current, next) => req('POST', 'api/auth/password', { current_password: current, new_password: next }),
 
+  // Your phones (the Burrow app signs in on them): [{id, name, created_utc, last_seen_utc, apps: [name, ...]}].
+  devices: () => req('GET', 'api/devices'),
+  /** The phone, and the apps on it that came in through it, stop working at once. */
+  signOutDevice: (id) => req('DELETE', `api/devices/${id}`),
+
   // Users: {id, name, color, is_virtual, is_admin, has_password}. What makes
   // someone an admin, or resets an admin's password, also takes `password`:
   // your own, said again (403 when it is missing or wrong).

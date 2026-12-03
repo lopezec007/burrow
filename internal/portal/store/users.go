@@ -183,7 +183,8 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, p UserPatch) (User, er
 	return u, err
 }
 
-// DeleteUser removes a user, their password and their sessions. A user an
+// DeleteUser removes a user, their password, their sessions and their
+// signed-in phones. A user an
 // app's rows still refer to (the owner of an account in Squirrel, say)
 // cannot be deleted: the conflict names the app.
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
@@ -221,9 +222,10 @@ func appTitle(schema string) string {
 	return strings.ToUpper(schema[:1]) + schema[1:]
 }
 
-// ResetPassword takes a user's password away and logs them out everywhere:
-// they choose a new one the next time they log in. Until they have, anyone
-// who can reach the login page can choose it for them.
+// ResetPassword takes a user's password away and logs them out everywhere,
+// their phones included: they choose a new one the next time they log in.
+// Until they have, anyone who can reach the login page can choose it for
+// them.
 func (s *Store) ResetPassword(ctx context.Context, id int64) (User, error) {
 	var u User
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
@@ -232,7 +234,10 @@ func (s *Store) ResetPassword(ctx context.Context, id int64) (User, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM User_Sessions WHERE User_ID = $1`, u.ID)
+		if _, err := tx.Exec(ctx, `DELETE FROM User_Sessions WHERE User_ID = $1`, u.ID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM Devices WHERE User_ID = $1`, u.ID)
 		return err
 	})
 	return u, err

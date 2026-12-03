@@ -6,6 +6,11 @@ package server
 // Who is asking is one of:
 //   - a logged-in browser (the session cookie): X-Burrow-Auth: session,
 //     X-Burrow-User: <id>;
+//   - an app on a signed-in phone, with the token its device minted for
+//     this app ("Authorization: Bearer ba_...", store/devices.go), on any
+//     path of the app: the device's user, told to the app exactly as a
+//     browser's session is (X-Burrow-Auth: session, X-Burrow-User: <id>),
+//     and the Authorization header is not passed on;
 //   - a program with an API token ("Authorization: Bearer <token>") issued
 //     for this app, on one of the paths the app says take a token
 //     (TOKEN_PATHS): X-Burrow-Auth: token, X-Burrow-Token: <name>, and the
@@ -103,19 +108,44 @@ func (s *Server) serveApp(w http.ResponseWriter, r *http.Request, app registry.A
 	rest := strings.TrimPrefix(r.URL.Path, prefix)
 	p := proxied{app: app}
 
-	if tok, ok := bearer(r); ok && takesToken(app, rest) {
+	tok, hasBearer := bearer(r)
+	// A phone's tokens are known by how they begin. An API token carried
+	// over from elsewhere could begin the same way, so on a token path it is
+	// looked up as one first, and only then judged as a phone's.
+	fromPhone := hasBearer && (strings.HasPrefix(tok, store.AppTokenPrefix) || strings.HasPrefix(tok, store.DeviceTokenPrefix))
+	if hasBearer && takesToken(app, rest) {
 		// A program with a token: no session, no cookie, no cross-site question.
 		name, err := s.St.TokenName(r.Context(), app.Name, tok)
-		if errors.Is(err, store.ErrNotFound) {
+		switch {
+		case err == nil:
+			p.who, p.strip = identity{auth: "token", token: name}, true
+		case !errors.Is(err, store.ErrNotFound):
+			writeErr(w, err)
+			return
+		case !fromPhone:
 			unauthorizedToken(w, "wrong API token")
+			return
+		}
+	}
+	if p.who.auth == "" && fromPhone {
+		// An app on a signed-in phone: its device's user, on every path of
+		// this app. Like a program's token it comes with no cookie and no
+		// cross-site question, and it is never left to fall back on a
+		// cookie: a token that is no longer good says the phone is signed
+		// out, whoever else might be logged in. The device's own token
+		// (bd_...) opens no app at all, so it matches nothing here.
+		userID, err := s.St.AppTokenUser(r.Context(), app.Name, tok)
+		if errors.Is(err, store.ErrNotFound) {
+			unauthorizedToken(w, "not signed in")
 			return
 		}
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		p.who, p.strip = identity{auth: "token", token: name}, true
-	} else {
+		p.who, p.strip = identity{auth: "session", userID: userID}, true
+	}
+	if p.who.auth == "" {
 		if crossSite(r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request refused"})
 			return

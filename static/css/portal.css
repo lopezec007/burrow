@@ -49,6 +49,18 @@ main.page-login { align-items: flex-start; }
 .swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; flex: 0 0 auto; }
 .swatch[aria-pressed="true"] { border-color: var(--fg); box-shadow: inset 0 0 0 2px var(--bg); }
 .user-chip { padding: 3px 10px; border-radius: var(--radius); font-size: 13px; font-weight: 500; border: 1px solid transparent; }
+/* The phones you are signed in on: a card each, its Sign out beside it. */
+.device-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.device-list .empty { padding: 14px; border: 1px dashed var(--border); border-radius: var(--radius); }
+.device {
+  display: grid; grid-template-columns: 1fr auto; column-gap: 12px; row-gap: 3px; align-items: center;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-alt);
+}
+.device > * { grid-column: 1; min-width: 0; }
+.device-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-when { font-size: 12.5px; }
+.device-apps { display: flex; flex-wrap: wrap; gap: 4px; font-size: 12.5px; }
+.device > .device-sign-out { grid-column: 2; grid-row: 1 / span 3; }
 
 /* ---------- tables of the admin's pages ---------- */
 .portal-table .state { gap: 6px; }

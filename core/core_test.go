@@ -50,6 +50,18 @@ func TestSchema(t *testing.T) {
 	exec(t, pool, `INSERT INTO User_Sessions (Token_Hash, User_ID) VALUES ('\x01', $1), ('\x02', $1)`, alex)
 	jordan := testdb.AddUser(t, pool, "Jordan")
 	exec(t, pool, `INSERT INTO User_Sessions (Token_Hash, User_ID) VALUES ('\x03', $1)`, jordan)
+	// Their phones, each with a token for an app or two.
+	exec(t, pool, `INSERT INTO Devices (User_ID, Name, Token_Hash) VALUES ($1, 'Pixel', '\x11'), ($1, 'Tablet', '\x12'), ($2, 'Pixel', '\x13')`, alex, jordan)
+	exec(t, pool, `INSERT INTO Device_App_Tokens (Device_ID, App, Token_Hash)
+		SELECT ID, 'planner', Token_Hash || '\x01' FROM Devices UNION ALL
+		SELECT ID, 'tracker', Token_Hash || '\x02' FROM Devices WHERE Name = 'Pixel'`)
+	refused(t, pool, "a device without a name", `INSERT INTO Devices (User_ID, Name, Token_Hash) VALUES ($1, '', '\x14')`, alex)
+	refused(t, pool, "a device of no user", `INSERT INTO Devices (User_ID, Name, Token_Hash) VALUES (9999, 'Pixel', '\x15')`)
+	refused(t, pool, "the same device token twice", `INSERT INTO Devices (User_ID, Name, Token_Hash) VALUES ($1, 'Other', '\x11')`, alex)
+	refused(t, pool, "a second token of a device for one app", `INSERT INTO Device_App_Tokens (Device_ID, App, Token_Hash) SELECT ID, 'planner', '\x16' FROM Devices LIMIT 1`)
+	refused(t, pool, "the same app token twice", `INSERT INTO Device_App_Tokens (Device_ID, App, Token_Hash) SELECT ID, 'squirrel', '\x1101' FROM Devices LIMIT 1`)
+	refused(t, pool, "an app token for a name the registry would not have", `INSERT INTO Device_App_Tokens (Device_ID, App, Token_Hash) SELECT ID, 'Planner', '\x17' FROM Devices LIMIT 1`)
+	refused(t, pool, "an app token of no device", `INSERT INTO Device_App_Tokens (Device_ID, App, Token_Hash) VALUES (999999, 'planner', '\x18')`)
 
 	refused(t, pool, "a second user of the same name", `INSERT INTO Users (Name) VALUES ('Alex')`)
 	refused(t, pool, "a colour that is not #rrggbb", `UPDATE Users SET Color = 'red' WHERE ID = $1`, alex)
@@ -77,6 +89,11 @@ func TestSchema(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM User_Sessions`).Scan(&sessions); err != nil || sessions != 1 {
 		t.Errorf("the other user's sessions: %d, %v", sessions, err)
 	}
+	// ... and signs their phones out, app tokens and all; nobody else's.
+	var devices, appTokens int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM Devices), (SELECT count(*) FROM Device_App_Tokens)`).Scan(&devices, &appTokens); err != nil || devices != 1 || appTokens != 2 {
+		t.Errorf("after a user was made virtual: %d devices and %d app tokens left (want the other user's 1 and 2), %v", devices, appTokens, err)
+	}
 	// A virtual user is given neither while virtual (the trigger clears them
 	// rather than refusing).
 	exec(t, pool, `UPDATE Users SET Password_Hash = 'hash', Is_Admin = true WHERE ID = $1`, alex)
@@ -88,10 +105,13 @@ func TestSchema(t *testing.T) {
 		t.Errorf("a user inserted virtual has a password (%v) or the admin flag (%v): %v", hash, admin, err)
 	}
 
-	// Deleting a user ends their sessions.
+	// Deleting a user ends their sessions and signs their phones out.
 	exec(t, pool, `DELETE FROM Users WHERE ID = $1`, jordan)
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM User_Sessions`).Scan(&sessions); err != nil || sessions != 0 {
 		t.Errorf("sessions after their user was deleted: %d, %v", sessions, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM Devices), (SELECT count(*) FROM Device_App_Tokens)`).Scan(&devices, &appTokens); err != nil || devices != 0 || appTokens != 0 {
+		t.Errorf("after their user was deleted: %d devices, %d app tokens, %v", devices, appTokens, err)
 	}
 
 	// API tokens: one name per app, one row per token, app names as the registry has them.

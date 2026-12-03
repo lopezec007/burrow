@@ -17,7 +17,7 @@ Squirrel at `https://burrow.example.com/squirrel/`, and so on.
 | Page | What it is |
 |---|---|
 | **Apps** | The launcher: a tile for each app behind the portal, with the version it runs and whether it answers. |
-| **Account** (user menu, in every app) | Your own name and colour, which every app shows you by, and your password. |
+| **Account** (user menu, in every app) | Your own name and colour, which every app shows you by, your password, and the phones you are signed in on. |
 | **Users** (admins) | Everyone who can log in, and the owners that are not people (**Virtual**). They are the users of every app. |
 | **API tokens** (admins) | What another program sends instead of logging in: a token for one app, shown once. |
 | **Updates** (admins) | What the portal and each app run, the newest release of each, what a newer one changed and fixed, and buttons to check and to install it, or all of them at once. |
@@ -29,6 +29,13 @@ in.
 How the portal, the library and an app fit together, and what an app has to
 do, is in [docs/design.md](docs/design.md); the shared front end is
 described in [ui/README.md](ui/README.md).
+
+There is a Burrow app for Android too ([android/](android/README.md)): the
+phone signs in there once, and the suite's Android apps (Planner's, to
+begin with) get their server and their access from it instead of each being
+given an address and an API token. It uses no Google Play Services
+(GrapheneOS). A phone signed in that way is listed under **Account**, where
+it can be signed out; [docs/android.md](docs/android.md) has the design.
 
 ## Install on Debian 13
 
@@ -205,8 +212,20 @@ Packrat had no login at all), is done here once, for every app.
   a random token; the database keeps only its SHA-256, so sessions survive
   restarts. One login covers the portal and every app, since they are one
   site. A session lasts until **Log out** (the user menu) or 60 days without
-  use. Changing your password ends your other sessions; making a user
-  virtual, or resetting their password, ends theirs.
+  use. Changing your password ends your other sessions and signs your phones
+  out; making a user virtual, or resetting their password, ends theirs.
+- **Phones.** The Burrow app for Android ([android/](android/README.md))
+  signs a phone in with the user's password, over the same limits as the
+  login page, and is given a token instead of a cookie; only its SHA-256 is
+  kept. That token is the phone's session and opens nothing by itself: it
+  can only ask for a token for one app at a time, which the Burrow app
+  hands to that app's Android app once the user has allowed it on the
+  phone. Such an app token is the user at that one app (the app is told who
+  is asking exactly as for a browser) and is refused everywhere else. A
+  phone stays signed in until it signs out, is signed out under **Account**
+  (which lists your phones), goes 60 days without use, or its user's
+  password is changed or reset; its apps' tokens end with it. On the phone
+  the tokens are kept encrypted under a key in the phone's keystore.
 - **Who can do what.** Everyone who can log in can use every app, and within
   an app everyone can do everything; there are no per-app permissions.
   **Admins** can also manage the users, the API tokens and the updates. The
@@ -555,6 +574,8 @@ make test         # go vet + go test; the database tests skip without the variab
 export BURROW_E2E_DATABASE_URL='postgres:///burrow_e2e?host=/var/run/postgresql'
 make e2e          # Playwright, in Chromium and Firefox (first time also: cd e2e && npx playwright install chromium firefox)
 make rehearse     # the installers, updater and uninstaller as root in a throwaway namespace (see below)
+
+make android      # the Android app's debug APK; android-test, android-release, android-install (android/README.md)
 
 make dist         # static linux/amd64 binary in dist/
 make install      # install as a systemd service on this host (root; see Install)

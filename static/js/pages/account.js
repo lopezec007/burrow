@@ -1,7 +1,10 @@
-// Account: your own name and colour (which every app shows you by), and
-// your password. Reached from the user menu of every app's title bar.
+// Account: your own name and colour (which every app shows you by), your
+// password, and the phones you are signed in on (the Burrow app for Android
+// signs in once, and lets the other apps on the phone in as you). Reached
+// from the user menu of every app's title bar.
 
-import { el, toast, contrastText, userColor, PALETTE } from '../../_ui/js/util.js';
+import { el, toast, contrastText, userColor, fmtAgo, fmtStamp, PALETTE } from '../../_ui/js/util.js';
+import { confirmDialog } from '../../_ui/js/widgets.js';
 import { updateUser } from '../../_ui/js/shell.js';
 import { api } from '../api.js';
 import { strengthMeter } from '../password.js';
@@ -9,6 +12,8 @@ import { strengthMeter } from '../password.js';
 export async function mount(ctx) {
   let me = { ...ctx.user };
   ctx.setTitle('Account');
+  let [devices, session] = await Promise.all([api.devices(), api.session()]);
+  const titleOf = (name) => (session.apps || []).find((a) => a.name === name)?.title || name;
 
   // ---- name and colour: saved as they change, like every other field here
   const chip = el('span', { class: 'user-chip', id: 'account-chip' });
@@ -75,7 +80,7 @@ export async function mount(ctx) {
     el('label', { class: 'login-field' }, el('span', {}, 'New password'), next),
     strengthMeter(next),
     el('label', { class: 'login-field' }, el('span', {}, 'Type it again'), again),
-    el('p', { class: 'hint login-note' }, 'Any password will do; the meter only advises. You stay logged in here, and every other browser where you are logged in is logged out.'),
+    el('p', { class: 'hint login-note' }, 'Any password will do; the meter only advises. You stay logged in here, and every other browser where you are logged in is logged out, and so are your phones.'),
     error,
     el('div', { class: 'login-actions' }, submit));
   form.addEventListener('submit', async (e) => {
@@ -97,6 +102,44 @@ export async function mount(ctx) {
   });
   const password = el('section', { class: 'section' }, el('h2', {}, 'Password'), form);
 
-  ctx.main.append(el('div', { class: 'portal-page' }, el('h1', {}, 'Account'), el('div', { class: 'account-grid' }, details, password)));
+  // ---- the phones: where the Burrow app is signed in as you
+  const deviceList = el('ul', { class: 'device-list', id: 'device-list', 'aria-label': 'Your phones' });
+  function drawDevices() {
+    if (!devices.length) {
+      deviceList.replaceChildren(el('li', { class: 'empty' }, 'You are not signed in on any phone.'));
+      return;
+    }
+    deviceList.replaceChildren(...devices.map((d) => el('li', { class: 'device', dataset: { id: d.id, name: d.name } },
+      el('div', { class: 'device-name' }, d.name),
+      el('div', { class: 'device-when muted', title: `Signed in ${fmtStamp(d.created_utc)}, last used ${fmtStamp(d.last_seen_utc)}` },
+        `Signed in ${fmtStamp(d.created_utc, { date: true })} · last used ${fmtAgo(d.last_seen_utc)}`),
+      el('div', { class: 'device-apps' }, d.apps.length
+        ? d.apps.map((a) => el('span', { class: 'chip small' }, titleOf(a)))
+        : el('span', { class: 'muted' }, 'No app uses it yet')),
+      el('button', { class: 'danger device-sign-out', 'aria-label': `Sign out ${d.name}`, onClick: () => signOut(d) }, 'Sign out'))));
+  }
+  async function signOut(d) {
+    const apps = d.apps.map(titleOf);
+    const ok = await confirmDialog({
+      title: `Sign out “${d.name}”?`,
+      text: `The Burrow app on that phone${apps.length ? `, and ${apps.join(', ')} with it,` : ''} stops working at once, until you sign in on it again with your password.`,
+      action: 'Sign out', danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.signOutDevice(d.id);
+    } catch (e) {
+      if (e.status !== 404) return toast(e.message.replace(/^./, (c) => c.toUpperCase())); // 404: gone already
+    }
+    devices = devices.filter((x) => x.id !== d.id);
+    drawDevices();
+  }
+  const phones = el('section', { class: 'section', id: 'devices' },
+    el('h2', {}, 'Phones'),
+    el('p', { class: 'hint' }, 'The Burrow app for Android signs in here once, with your password, and lets the other apps on the phone (Planner’s, say) in as you. A phone that has not been used for 60 days is signed out by itself.'),
+    deviceList);
+
+  ctx.main.append(el('div', { class: 'portal-page' }, el('h1', {}, 'Account'), el('div', { class: 'account-grid' }, details, password, phones)));
   draw();
+  drawDevices();
 }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- What every app that uses Burrow declares: without it the Burrow app
+         cannot be seen, and looks as if it were not installed. -->
+    <queries>
+        <package android:name="io.github.lopezec007.burrow" />
+        <package android:name="io.github.lopezec007.burrow.debug" />
+    </queries>
+
+    <!-- Cleartext only because this is a development tool, tried against a
+         portal run with -tls off. A real app does not need it. -->
+    <application
+        android:allowBackup="false"
+        android:label="Burrow sample"
+        android:theme="@android:style/Theme.DeviceDefault.DayNight"
+        android:usesCleartextTraffic="true">
+        <activity android:name=".SampleActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -41,7 +41,7 @@ const (
 
 // The ways a request can have been authenticated (Identity.Auth).
 const (
-	AuthSession = "session" // a logged-in browser
+	AuthSession = "session" // a logged-in browser, or an app on a signed-in phone (the portal tells both the same way)
 	AuthToken   = "token"   // another program, with an API token issued for this app
 	AuthDev     = "dev"     // Guard.DevUser: no portal in front
 )

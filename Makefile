@@ -1,4 +1,4 @@
-.PHONY: build test e2e rehearse run demo clean dist install
+.PHONY: build test e2e rehearse run demo clean dist install android android-test android-release android-install
 
 # Git description baked into the binary as the build id (see `burrow -version`);
 # the semantic version itself lives in main.go.
@@ -56,6 +56,31 @@ dist:
 # if Go is available; otherwise pass a prebuilt one: make install BIN=dist/burrow
 install:
 	./deploy/install.sh $(BIN)
+
+# Burrow for Android (android/): where the phone signs in for the suite's
+# Android apps. Needs a JDK and the Android SDK, see android/README.md.
+# Non-login shells may not have sourced /etc/profile.d/android.sh, so fall
+# back to the standard location.
+export ANDROID_HOME ?= /opt/android-sdk
+
+android:
+	cd android && ./gradlew :app:assembleDebug
+	@echo "built android/app/build/outputs/apk/debug/app-debug.apk"
+
+android-test:
+	cd android && ./gradlew :app:testDebugUnitTest
+
+# Signed release APK (android/keystore.properties must exist) copied to dist/.
+# assembleRelease ends by checking that the APK does not mention Google Play Services.
+android-release:
+	cd android && ./gradlew :app:assembleRelease
+	mkdir -p dist
+	cp android/app/build/outputs/apk/release/app-release.apk dist/burrow-android-$(VERSION).apk
+	@echo "built dist/burrow-android-$(VERSION).apk"
+
+# Install the debug build on the phone on adb.
+android-install:
+	cd android && ./gradlew :app:installDebug
 
 clean:
 	rm -f burrow

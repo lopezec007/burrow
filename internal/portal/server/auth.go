@@ -15,7 +15,8 @@ package server
 // request that changes something is refused (403) when the browser says it
 // comes from another site (Sec-Fetch-Site, or an Origin that is not this
 // very origin: scheme and host). Programs other than browsers send neither
-// header and are not affected.
+// header and are not affected. (A phone signs in with POST /api/auth/device
+// and gets a token instead of the cookie: devices.go.)
 //
 // Guessing passwords is limited per address and user, and per address
 // (below, "guessing passwords"); every place that checks a password goes
@@ -58,6 +59,7 @@ const (
 	ctxUser ctxKey = iota
 	ctxToken
 	ctxIdentity
+	ctxDevice
 )
 
 // currentUser is the logged-in user of the request, or nil.
