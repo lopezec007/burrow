@@ -20,7 +20,7 @@ Squirrel at `https://burrow.example.com/squirrel/`, and so on.
 | **Account** (user menu, in every app) | Your own name and colour, which every app shows you by, and your password. |
 | **Users** (admins) | Everyone who can log in, and the owners that are not people (**Virtual**). They are the users of every app. |
 | **API tokens** (admins) | What another program sends instead of logging in: a token for one app, shown once. |
-| **Updates** (admins) | What the portal and each app run, the newest release of each, and buttons to check and to install a newer one. |
+| **Updates** (admins) | What the portal and each app run, the newest release of each, and buttons to check and to install a newer one, or all of them at once. |
 
 Every app has the same title bar: the Burrow button (a menu of the apps and
 the way back here), the app's own pages, and at the far right who is logged
@@ -242,8 +242,8 @@ Packrat had no login at all), is done here once, for every app.
   component's own `deploy/install.sh` as root, as doing it by hand does. So
   **whoever can push a `v*` tag to one of the repositories can run code as
   root on the server**, one click from an admin away. That is why updates
-  are for admins only and the Install button asks for the admin's own
-  password again. So does everything that would make another admin: adding
+  are for admins only and the Install and Update all buttons ask for the
+  admin's own password again. So does everything that would make another admin: adding
   a user as an admin, ticking **Admin** for one, and resetting an admin's
   password (whoever logs in next would choose it). A browser left logged in
   as an admin cannot be turned into a way to root without that password.
@@ -276,7 +276,17 @@ newer than the latest known release (v0.8.1): check for updates", when it
 was installed by hand since the last check).
 Install fetches the tags again and installs the newest release there is
 then (v0.8.2, or a newer one tagged since the check): the checkout is put on
-that tag, built, and its `deploy/install.sh` run, as by hand. A request shows as
+that tag, built, and its `deploy/install.sh` run, as by hand.
+**Update all** does that for every component that has an Install button,
+after one confirmation that lists each (component, the version it runs →
+the one it gets) and asks for your password; it is greyed out, saying why,
+when nothing is newer. When what the page knows is older than ten minutes it
+checks first, and lists what that check found. The portal goes first (an
+app's new installer may need the portal's new `install-lib.sh`): it
+restarts, the page reconnects by itself, and the apps follow one after the
+other. If one fails, the others still go ahead; each row says how its own
+install went, a failed one keeps running what it ran before, and the line
+above the table sums it up at the end. A request shows as
 *queued* until the updater picks it up, then *checking* or *installing*,
 and ends *idle* or *failed*, with the reason. A release is a git tag of the form
 `v1.2.3` (pre-release suffixes are ignored); the newest is the highest by
@@ -313,7 +323,13 @@ the checkout the component's registry entry names (`REPO=`, the checkout its
 
 Because the updater is a unit of its own, an update of Burrow itself, which
 restarts the portal, runs to its end; the page carries on when the portal is
-back. When both are asked for, the portal is installed before the apps.
+back. When several are asked for (Update all), the portal is installed
+first, and one component per run of the updater: the others are put back
+as requests, shown *queued*, and `burrow-update.path` starts the updater
+again for the next. So each install has the unit's 45 minutes to itself,
+and each app's runs the updater the portal's install left. A run that was
+stopped part-way (a reboot) leaves its component *failed* rather than
+*installing* for ever, at the next run.
 
 **What it needs.**
 
@@ -553,7 +569,11 @@ portal, `burrow token add`, a second `install.sh`, the updater run as
 the portal's API, against a throwaway clone owned by an ordinary user in
 which the working tree is a newer tag; then requests it must refuse), an
 install by hand of a release the last check did not see (what the Updates
-API says before and after the updater answers the installer's request), and
+API says before and after the updater answers the installer's request),
+Update all of the portal and the stand-in app (given a checkout of its own):
+the portal restarting between the updater's runs, an app release that does
+not start and is put back, a portal release that does not build while the
+app's is installed all the same, and a run stopped part-way; and
 `uninstall.sh` without and with `--purge`. It prints `ok` or `FAIL` per
 check and exits non-zero on any failure. `REHEARSE_PORT` moves it to another
 port.

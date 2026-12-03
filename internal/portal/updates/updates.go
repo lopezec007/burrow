@@ -67,7 +67,8 @@ type Dir string
 var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 
 // Request asks the updater to check or install a component. Asking again
-// while the request is still waiting is not an error.
+// while the request is still waiting is not an error, whoever left it (the
+// updater puts back, as its own, what it leaves for its next run).
 func (d Dir) Request(action, name string) error {
 	if action != Check && action != Install {
 		return fmt.Errorf("unknown update action %q", action)
@@ -75,7 +76,10 @@ func (d Dir) Request(action, name string) error {
 	if !nameRE.MatchString(name) {
 		return fmt.Errorf("invalid component name %q", name)
 	}
-	f, err := os.OpenFile(filepath.Join(string(d), "requests", action+"-"+name), os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Join(string(d), "requests", action+"-"+name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

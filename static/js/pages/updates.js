@@ -10,6 +10,14 @@
 // only as fresh as the last check. Install is offered only for a release
 // newer than what runs (the server compares them, by version), and the page
 // asks for a check by itself when it opens on one that is old.
+//
+// Update all installs every component that has its Install button, after one
+// confirmation that lists them. When what the page knows is old, it checks
+// first and confirms what that found. The updater takes the portal first and
+// one component per run, the others waiting (queued) meanwhile; the portal
+// restarts on the way, and the page carries on. Which components this page
+// asked for is kept for the tab (sessionStorage), so that a reload after the
+// portal's restart still says how the whole of it went.
 
 import { el, toast, fmtAgo, fmtStamp } from '../../_ui/js/util.js';
 import { modal } from '../../_ui/js/widgets.js';
@@ -23,6 +31,19 @@ const BUSY = new Set(['queued', 'checking', 'installing']);
 // hand since). Once per visit to the page, never while anything is under way.
 const STALE_MS = 10 * 60 * 1000;
 const AHEAD_MS = 60 * 1000;
+// What Update all asked for: {names, at}. Forgotten after a day, or once it has said how it went.
+const BATCH_KEY = 'burrow.updateAll';
+const BATCH_MS = 24 * 60 * 60 * 1000;
+
+function loadBatch() {
+  try {
+    const b = JSON.parse(sessionStorage.getItem(BATCH_KEY));
+    return b && Array.isArray(b.names) && Date.now() - b.at < BATCH_MS ? b : null;
+  } catch { return null; }
+}
+function saveBatch(b) {
+  try { if (b) sessionStorage.setItem(BATCH_KEY, JSON.stringify(b)); else sessionStorage.removeItem(BATCH_KEY); } catch { /* not kept: the rows still say it all */ }
+}
 
 /** What a row says about itself: {cls, text, spin, note}. */
 function describe(r) {
@@ -54,18 +75,34 @@ export async function mount(ctx) {
   let timer = null;
   let lost = false; // the portal did not answer the last poll
   let settleUntil = 0; // keep looking often until then: something has just finished and is restarting
+  let batch = loadBatch(); // what Update all asked for, until it has said how it went
+  let confirmAfterCheck = false; // Update all was pressed on old news: confirm once the check is done
 
   const header = el('div', { class: 'row header', role: 'row' },
     ['Component', 'Running', 'Latest', 'Status', 'Checked', ''].map((h) => el('div', { role: 'columnheader' }, h)));
   const table = el('div', { class: 'table portal-table', role: 'table', 'aria-label': 'Updates', id: 'updates-table' });
   table.style.setProperty('--cols', COLS);
   const notice = el('p', { class: 'hint notice', id: 'updates-notice', hidden: true });
+  const progress = el('p', { class: 'hint', id: 'update-all-status', role: 'status', hidden: true });
   const check = el('button', { class: 'primary', id: 'btn-check', onClick: checkNow }, icon('refresh', { size: 14 }), 'Check now');
-  ctx.toolbar.append(check);
+  const allLabel = el('span', {}, 'Update all');
+  const updateAllBtn = el('button', { id: 'btn-update-all', onClick: updateAll }, icon('download', { size: 14 }), allLabel);
+  ctx.toolbar.append(check, updateAllBtn);
+
+  /** The rows Update all would install now: those with their own Install button. */
+  const installable = () => rows.filter((r) => !BUSY.has(r.state) && r.update);
 
   function draw() {
     const anyBusy = rows.some((r) => BUSY.has(r.state));
     check.disabled = anyBusy;
+    const todo = installable();
+    updateAllBtn.disabled = anyBusy || !todo.length;
+    // Greyed out, it says why on its face: a disabled button's title is not shown everywhere.
+    allLabel.textContent = confirmAfterCheck ? 'Checking first…' : anyBusy ? 'Update all' : todo.length ? `Update all (${todo.length})` : 'Nothing to update';
+    updateAllBtn.title = anyBusy ? 'Wait until what is under way has finished'
+      : !todo.length ? 'Nothing to update: every component runs the latest release known (or none is known yet: check for updates)'
+        : `Install the newer release of ${todo.map((r) => r.title).join(', ')}, one after the other`;
+    drawProgress();
     table.replaceChildren(header, ...rows.map((r) => {
       const d = describe(r);
       const busy = BUSY.has(r.state);
@@ -94,6 +131,24 @@ export async function mount(ctx) {
     if (lost) notice.textContent = 'Burrow is not answering. If it is updating itself it restarts and will be back in a moment; this page keeps trying.';
   }
 
+  /** How Update all is getting on, and when it is over, how it went for each. */
+  function drawProgress() {
+    const mine = batch ? batch.names.map((n) => rows.find((r) => r.name === n)).filter(Boolean) : [];
+    progress.hidden = !mine.length;
+    if (!mine.length) return;
+    const waiting = mine.filter((r) => BUSY.has(r.state));
+    if (waiting.length) {
+      const now = mine.find((r) => r.state === 'installing' || r.state === 'checking');
+      progress.textContent = `Update all: ${mine.length - waiting.length} of ${mine.length} done`
+        + (now ? `; installing ${now.title} now, the rest wait their turn.` : '; waiting for the updater.');
+      return;
+    }
+    const failed = mine.filter((r) => r.state === 'failed');
+    progress.textContent = `Update all finished: ${mine.map((r) => (r.state === 'failed' ? `${r.title} failed` : `${r.title} runs ${r.running || '(not answering)'}`)).join('; ')}.`
+      + (failed.length ? ` ${failed.length === 1 ? 'Its row says' : 'Their rows say'} why; ${failed.length === 1 ? 'it runs' : 'they run'} what ran before.` : '');
+    saveBatch(null); // said: the next visit starts afresh
+  }
+
   async function poll() {
     clearTimeout(timer);
     if (gone) return;
@@ -104,6 +159,11 @@ export async function mount(ctx) {
       // What was just installed is restarting: its new version shows in a moment.
       if (before.some((r) => BUSY.has(r.state)) && !rows.some((r) => BUSY.has(r.state))) settleUntil = Date.now() + 15000;
       lost = false;
+      if (confirmAfterCheck && !rows.some((r) => BUSY.has(r.state))) {
+        confirmAfterCheck = false;
+        if (installable().length) confirmAll();
+        else toast('Nothing to update: the check found no release newer than what runs.', { info: true });
+      }
     } catch (e) {
       if (e.status === 401 || e.status === 403) return; // logged out or demoted: api.js / the next page says so
       lost = true;
@@ -144,27 +204,27 @@ export async function mount(ctx) {
     await checkNow();
   }
 
-  /** Installing runs the repository's install script as root on the server: the admin's password, once more. */
-  function install(r) {
-    const password = el('input', { type: 'password', id: 'install-password', autocomplete: 'current-password' });
+  /**
+   * Installing runs the repository's install script as root on the server:
+   * the admin's password, once more. send(password) asks the server and
+   * returns the rows; the dialog stays open on a wrong password.
+   */
+  function confirmInstall({ id, passwordId, title, paras, label, send }) {
+    const password = el('input', { type: 'password', id: passwordId, autocomplete: 'current-password' });
     const error = el('p', { class: 'login-error', role: 'alert', hidden: true });
     const m = modal({
-      title: `Install ${r.title} ${r.update}?`, narrow: true,
+      title, narrow: true,
       body: el('form', { class: 'login-form', onSubmit: (e) => e.preventDefault() },
-        el('p', {}, `${r.title} runs ${r.running || 'nothing (it is not answering)'}. The server fetches the releases again and checks out the newest, ${r.update} (or a newer one, if one has been tagged since the last check), builds it and runs its installer, as `,
-          el('code', {}, 'git pull && sudo deploy/install.sh'), ' would by hand.'),
-        el('p', {}, r.name === 'burrow'
-          ? 'Burrow restarts: every app is unreachable for a few seconds, and nobody is logged out.'
-          : `${r.title} restarts, after backing up its data if the new version changes how it is stored.`),
+        ...paras,
         el('input', { type: 'text', autocomplete: 'username', value: ctx.user.name, hidden: true, 'aria-hidden': 'true', tabindex: '-1' }),
         el('label', { class: 'login-field' }, el('span', {}, 'Your password, to confirm'), password),
         error),
-      actions: [{ label: 'Cancel' }, { label: `Install ${r.update}`, primary: true, onClick: submit }],
+      actions: [{ label: 'Cancel' }, { label, primary: true, onClick: submit }],
     });
-    m.el.id = 'install-dialog';
+    m.el.id = id;
     async function submit() {
       try {
-        rows = await api.install(r.name, password.value);
+        rows = await send(password.value);
       } catch (e) {
         error.textContent = e.status === 401 ? 'Wrong password.' : e.message.replace(/^./, (c) => c.toUpperCase());
         error.hidden = false;
@@ -178,6 +238,60 @@ export async function mount(ctx) {
     }
     password.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); m.el.querySelector('.modal-foot .primary').click(); } });
     password.focus();
+  }
+
+  function install(r) {
+    confirmInstall({
+      id: 'install-dialog', passwordId: 'install-password', title: `Install ${r.title} ${r.update}?`, label: `Install ${r.update}`,
+      paras: [
+        el('p', {}, `${r.title} runs ${r.running || 'nothing (it is not answering)'}. The server fetches the releases again and checks out the newest, ${r.update} (or a newer one, if one has been tagged since the last check), builds it and runs its installer, as `,
+          el('code', {}, 'git pull && sudo deploy/install.sh'), ' would by hand.'),
+        el('p', {}, r.name === 'burrow'
+          ? 'Burrow restarts: every app is unreachable for a few seconds, and nobody is logged out.'
+          : `${r.title} restarts, after backing up its data if the new version changes how it is stored.`),
+      ],
+      send: (password) => api.install(r.name, password),
+    });
+  }
+
+  /** Update all: on old news, check first (and confirm what that found); else confirm now. */
+  function updateAll() {
+    if (rows.some(stale)) {
+      confirmAfterCheck = true;
+      checkNow();
+      return;
+    }
+    confirmAll();
+  }
+
+  /** One confirmation for all of them: each component, from what it runs to what it gets. */
+  function confirmAll() {
+    const todo = installable();
+    if (!todo.length) return;
+    const self = todo.find((r) => r.name === 'burrow');
+    confirmInstall({
+      id: 'update-all-dialog', passwordId: 'update-all-password',
+      title: todo.length === 1 ? `Update ${todo[0].title}?` : `Update ${todo.length} components?`,
+      label: todo.length === 1 ? `Install ${todo[0].update}` : `Install ${todo.length} updates`,
+      paras: [
+        el('ul', { class: 'update-all-list', id: 'update-all-list' }, todo.map((r) => el('li', { dataset: { name: r.name } },
+          el('strong', {}, r.title), ' ', el('span', { class: 'mono' }, r.running || 'not running'), ' → ', el('span', { class: 'mono' }, r.update)))),
+        el('p', {}, `One after the other${self && todo.length > 1 ? ', Burrow first' : ''}: for each, the server fetches the releases again, checks out the newest (the one above, or a newer one if it has been tagged since the last check), builds it and runs its installer, as `,
+          el('code', {}, 'git pull && sudo deploy/install.sh'), ' would by hand.'),
+        el('p', {}, [
+          self ? 'Burrow restarts on the way: every app is unreachable for a few seconds, nobody is logged out, and this page carries on by itself. ' : '',
+          todo.some((r) => r.name !== 'burrow') ? 'Each app restarts, after backing up its data if its new version changes how it is stored. ' : '',
+          todo.length > 1 ? 'If one fails, the others still go ahead; each row says how its own install went, and one that failed runs what it ran before.' : '',
+        ].join('').trim()),
+      ],
+      send: async (password) => {
+        const names = todo.map((r) => r.name);
+        const got = await api.installAll(names, password);
+        batch = { names, at: Date.now() };
+        saveBatch(batch);
+        return got;
+      },
+    });
   }
 
   function showLog(r) {
@@ -208,8 +322,9 @@ export async function mount(ctx) {
 
   ctx.main.append(el('div', { class: 'portal-page' },
     el('p', { class: 'hint' }, 'Each component is updated from its own repository, to its newest release tag. “Check now” looks for new ones (and the page looks by itself when what it knows is old). Install, offered only for a release newer than what runs, fetches the releases again, checks the newest out on the server, builds it and runs its installer: what ',
-      el('code', {}, 'git pull && sudo deploy/install.sh'), ' does by hand. Nothing is installed until you say so.'),
+      el('code', {}, 'git pull && sudo deploy/install.sh'), ' does by hand. “Update all” does that for every component that has an Install button, Burrow first. Nothing is installed until you say so.'),
     notice,
+    progress,
     table));
   await poll();
   refreshStale();

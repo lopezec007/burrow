@@ -3,9 +3,9 @@
 // Error whose message is the server's error text (err.status has the HTTP
 // status).
 //
-// A 401 on anything but logging in means the session is over (logged out in
-// another tab, unused too long): the page is loaded again, which shows the
-// login page. (An app's pages go to the portal's login instead; the portal
+// A 401 on anything but logging in, or an install (whose password is checked
+// again), means the session is over (logged out in another tab, unused too
+// long): the page is loaded again, which shows the login page. (An app's pages go to the portal's login instead; the portal
 // is already there.)
 
 import { makeReq } from '../_ui/js/api.js';
@@ -14,7 +14,7 @@ let reloading = false;
 const req = makeReq('Burrow', {
   portal: './',
   onUnauthorized: (path) => {
-    if (path.startsWith('api/auth/') || path.endsWith('/install') || reloading || !api.loggedIn) return;
+    if (path.startsWith('api/auth/') || path.endsWith('/install') || path === 'api/updates/install-all' || reloading || !api.loggedIn) return;
     reloading = true;
     location.reload();
   },
@@ -56,6 +56,8 @@ export const api = {
   updates: () => req('GET', 'api/updates'),
   checkUpdates: () => req('POST', 'api/updates/check'),
   install: (name, password) => req('POST', `api/updates/${name}/install`, { password }),
+  // Update all: an install of each named component (each must have a newer release).
+  installAll: (names, password) => req('POST', 'api/updates/install-all', { names, password }),
   /** The output of the component's last run, as text. */
   async updateLog(name) {
     const res = await fetch(`api/updates/${name}/log`);

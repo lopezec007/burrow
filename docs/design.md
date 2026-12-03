@@ -193,6 +193,8 @@ DELETE /api/tokens/{id}            admin
 GET    /api/updates                admin  [{name, title, running, installed, latest, update, ahead, state, message, checked_utc, updated_utc}]
 POST   /api/updates/check          admin  asks for a check of every component
 POST   /api/updates/{name}/install admin  {password} (the admin's own, checked again); 409 when update is ""
+POST   /api/updates/install-all    admin  {password, names?}: Update all, an install of each named component (409 when one has
+                                          no update or is being updated), or without names of each that has an update (409: none)
 GET    /api/updates/{name}/log     admin  text/plain, the last run
 ```
 
@@ -286,6 +288,18 @@ pattern and names a registered component, remove the file and
   changes. For one component, `install` wins over `installed`, and that over
   `check`.
 
+The portal's requests come first, then the apps' in the order found. A run
+does at most one install, its last: what comes after it is put back as
+requests (as user `burrow`, before the install starts, so the portal shows
+them queued and they outlive a run that is stopped), and the path unit starts
+the updater again when the run has ended. So each install has the unit's
+time limit (45 min) to itself, and an app's install, after the portal's, runs
+the update.sh and install-lib.sh that it left. A failure is one component's:
+its status says so and the others go on. A status still `checking` or
+`installing` when a run starts (it holds the lock, so it is the only one) was
+left by a run that was stopped, and is made `failed`, with that as the
+message.
+
 Only the file's name is ever read. Results go to
 `update/status/<name>.json`:
 
@@ -313,6 +327,20 @@ the updater would install the newest tag whatever the page showed: possibly
 the very release already running. The page asks for a check by itself when
 it opens on a check older than ten minutes (one minute when a row is
 `ahead`), once per visit and never while a request is under way.
+
+Update all (`install-all`) is an install of each component with an `update`,
+after one confirmation that lists them (component, running -> update) and
+takes the admin's password; the page sends the names it listed, so that what
+is installed is what was confirmed. Pressed when the page's news is stale by
+the rule above, it checks first and then confirms what the check found: a
+release tagged since the last check would be installed anyway (an install
+fetches again), and the list should say so. The requests are left portal
+first, so the updater takes the portal first even if it starts before it has
+seen the rest; the updater then installs them one per run as above. The page
+keeps polling through the portal's restart and shows each row's own state;
+which components it asked for is kept for the tab (sessionStorage), and when
+none is busy any more it says how each went (the version it runs, or that
+it failed: a failed install leaves the previous version running).
 
 ## 4. What an app does
 

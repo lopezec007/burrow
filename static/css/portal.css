@@ -67,6 +67,10 @@ main.page-login { align-items: flex-start; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
 
+/* Update all's confirmation: what is installed, from and to. */
+.update-all-list { margin: 0 0 4px; padding-left: 20px; line-height: 1.7; }
+.update-all-list .mono { font-family: var(--mono); font-size: 12.5px; }
+
 .update-log {
   margin: 0; padding: 10px 12px; max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word;
   font-family: var(--mono); font-size: 12.5px; line-height: 1.4; background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius);

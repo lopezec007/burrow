@@ -131,3 +131,102 @@ func TestUpdates(t *testing.T) {
 	bob.must(http.StatusForbidden, "POST", "/api/updates/fake/install", jmap{"password": "b"})
 	bob.must(http.StatusForbidden, "GET", "/api/updates/fake/log", nil)
 }
+
+func TestUpdateAll(t *testing.T) {
+	e := newEnv(t)
+	alice, _ := e.firstUser("Alice", "pw")
+	e.addApp("fake", http.HandlerFunc(echo), "TITLE=Fake")
+	e.addApp("other", http.HandlerFunc(echo), "TITLE=Other")
+	requests := func() string {
+		entries, _ := os.ReadDir(filepath.Join(e.updDir, "requests"))
+		var names []string
+		for _, en := range entries {
+			names = append(names, en.Name())
+		}
+		return strings.Join(names, " ")
+	}
+	clear := func() {
+		entries, _ := os.ReadDir(filepath.Join(e.updDir, "requests"))
+		for _, en := range entries {
+			os.Remove(filepath.Join(e.updDir, "requests", en.Name()))
+		}
+	}
+	status := func(name, state, latest string) {
+		t.Helper()
+		text := `{"name":"` + name + `","state":"` + state + `","installed":"","latest":"` + latest + `"}`
+		if err := os.WriteFile(filepath.Join(e.updDir, "status", name+".json"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := func(body jmap) (int, string) {
+		code, _, rec := alice.do("POST", "/api/updates/install-all", body)
+		return code, rec.Body.String()
+	}
+
+	// Nothing known yet: nothing to install.
+	if code, body := all(jmap{"password": "pw"}); code != http.StatusConflict || !strings.Contains(body, "there is nothing to install") {
+		t.Fatalf("nothing known: %d %s", code, body)
+	}
+	// The portal and Fake have a newer release; Other runs its latest (v9.8.7).
+	status("burrow", "idle", "v0.1.1")
+	status("fake", "idle", "v9.10.0")
+	status("other", "idle", "v9.8.7")
+
+	// The same guards as one install: the admin's password, an admin, this site.
+	alice.must(http.StatusUnauthorized, "POST", "/api/updates/install-all", jmap{"password": "wrong"})
+	alice.must(http.StatusUnauthorized, "POST", "/api/updates/install-all", jmap{})
+	alice.must(http.StatusForbidden, "POST", "/api/updates/install-all", jmap{"password": "pw"}, "Origin: https://evil.example")
+	bob, _ := e.person(alice, "Bob", "b")
+	bob.must(http.StatusForbidden, "POST", "/api/updates/install-all", jmap{"password": "b"})
+	// What is named must each be installable, or nothing is asked for.
+	alice.must(http.StatusBadRequest, "POST", "/api/updates/install-all", jmap{"password": "pw", "names": []string{}})
+	alice.must(http.StatusNotFound, "POST", "/api/updates/install-all", jmap{"password": "pw", "names": []string{"fake", "nosuch"}})
+	if code, body := all(jmap{"password": "pw", "names": []string{"fake", "other"}}); code != http.StatusConflict ||
+		!strings.Contains(body, "Other runs v9.8.7 and the latest release known is v9.8.7: there is nothing newer to install") {
+		t.Fatalf("one named has nothing newer: %d %s", code, body)
+	}
+	if got := requests(); got != "" {
+		t.Fatalf("nothing should have been asked for: %q", got)
+	}
+
+	// What the page listed and the admin confirmed: an install of each, queued.
+	if code, body := all(jmap{"password": "pw", "names": []string{"fake", "burrow"}}); code != http.StatusAccepted {
+		t.Fatalf("update all: %d %s", code, body)
+	}
+	if got := requests(); got != "install-burrow install-fake" {
+		t.Fatalf("request files: %q", got)
+	}
+	rows := alice.list("GET", "/api/updates", nil)
+	if rows[0]["state"] != "queued" || rows[1]["state"] != "queued" || rows[2]["state"] != "idle" {
+		t.Fatalf("waiting: %v", rows)
+	}
+	// Asking again while they wait changes nothing.
+	if code, body := all(jmap{"password": "pw"}); code != http.StatusAccepted || requests() != "install-burrow install-fake" {
+		t.Fatalf("again: %d %s; %q", code, body, requests())
+	}
+
+	// Without names: every component with a newer release, but not one
+	// being installed already (the portal, here).
+	clear()
+	status("burrow", "installing", "v0.1.1")
+	status("other", "idle", "v9.9.0")
+	alice.must(http.StatusConflict, "POST", "/api/updates/install-all", jmap{"password": "pw", "names": []string{"burrow"}})
+	if code, body := all(jmap{"password": "pw"}); code != http.StatusAccepted {
+		t.Fatalf("update all without names: %d %s", code, body)
+	}
+	if got := requests(); got != "install-fake install-other" {
+		t.Fatalf("request files: %q", got)
+	}
+
+	// Everything at its latest: nothing to install.
+	clear()
+	status("burrow", "idle", "v0.1.0")
+	status("fake", "failed", "v9.8.7")
+	status("other", "idle", "v9.8.6")
+	if code, body := all(jmap{"password": "pw"}); code != http.StatusConflict || !strings.Contains(body, "there is nothing to install") {
+		t.Fatalf("all up to date: %d %s", code, body)
+	}
+	if got := requests(); got != "" {
+		t.Fatalf("nothing should have been asked for: %q", got)
+	}
+}

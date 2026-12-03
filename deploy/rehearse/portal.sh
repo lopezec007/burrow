@@ -24,6 +24,11 @@
 #   6b. an install by hand (`git pull && sudo deploy/install.sh`) of a newer
 #      release than the last check knew: what the Updates page is told
 #      before and after the request the installer leaves for the updater;
+#   6c. Update all, twice, of the portal and the stand-in app (given a
+#      checkout of its own): the portal first, restarting between the
+#      updater's runs, then the app, whose new release does not start (put
+#      back); then a portal release that does not build, and the app's that
+#      is installed all the same; and a run stopped part-way;
 #   7. deploy/uninstall.sh, deploy/install.sh again (nothing lost), and
 #      deploy/uninstall.sh --purge (refused while an app is registered, then
 #      not confirmed, then done).
@@ -340,6 +345,128 @@ mv /var/lib/burrow/update/requests /var/lib/burrow/update/requests.away
 is "burrow_restart without the update directory exits 0" "$?" 0
 mv /var/lib/burrow/update/requests.away /var/lib/burrow/update/requests
 ck "the portal answers again" wait_up
+
+# ------------------------------------------------------------------ 6c. update all
+step "6c. Update all: the portal and an app, the portal restarting on the way, and failures"
+# The app gets a checkout of its own, an ordinary user's: the stand-in app's
+# source as the root package of a module with Burrow (this tree) inside it,
+# an installer that does what an upgrade repeats of step 3, and a release
+# tag, v1.0.0, which is what it runs (its version when no file says another).
+F=/var/lib/dev/fake
+FW=/var/lib/dev/fake-work
+(
+    set -e
+    mkdir -p "$FW/deploy" "$FW/burrow"
+    cp -r "$REPO/e2e/fakeapp/main.go" "$REPO/e2e/fakeapp/static" "$FW/"
+    git -c safe.directory='*' -C /var/lib/dev/work archive HEAD | tar -x -C "$FW/burrow"
+    { sed 's|^module .*|module fakeapp|' "$FW/burrow/go.mod"
+      printf '\nrequire github.com/lopezec007/burrow v0.0.0\n\nreplace github.com/lopezec007/burrow => ./burrow\n'; } >"$FW/go.mod"
+    cp "$FW/burrow/go.sum" "$FW/go.sum"
+    cat >"$FW/deploy/install.sh" <<'INSTALL'
+#!/usr/bin/env bash
+# The stand-in app's installer, as an upgrade runs it (step 3 did the rest).
+set -euo pipefail
+. /usr/local/lib/burrow/install-lib.sh
+burrow_require_root
+burrow_require_burrow
+burrow_install_binary "${1:?the binary to install}" /usr/local/bin/fakeapp
+burrow_restart fake.service /usr/local/bin/fakeapp
+INSTALL
+    chmod +x "$FW/deploy/install.sh"
+    chown -R dev:dev "$FW"
+    runuser -u dev -- "${git[@]}" -C "$FW" init --quiet
+    runuser -u dev -- "${git[@]}" -C "$FW" add -A
+    runuser -u dev -- "${git[@]}" -C "$FW" commit --quiet -m "the stand-in app"
+    runuser -u dev -- "${git[@]}" -C "$FW" tag v1.0.0
+    runuser -u dev -- "${git[@]}" clone --quiet --bare "$FW" /var/lib/dev/fake-origin.git
+    runuser -u dev -- "${git[@]}" clone --quiet /var/lib/dev/fake-origin.git "$F"
+); is "the app has a checkout of its own, at v1.0.0" "$?/$(git -c safe.directory='*' -C "$F" describe --tags --exact-match 2>&1)" "0/v1.0.0"
+echo "REPO=$F" >>/etc/burrow/apps.d/fake.conf
+# fake_release TAG SED...: a release of the app (its version, and what SED does), tagged and pushed.
+fake_release() {
+    local tag=$1; shift
+    runuser -u dev -- sed -i -e "s/^\(\s*version := \)\"[^\"]*\"/\1\"${tag#v}\"/" "$@" "$FW/main.go" \
+        && runuser -u dev -- "${git[@]}" -C "$FW" commit --quiet -am "$tag" \
+        && runuser -u dev -- "${git[@]}" -C "$FW" tag "$tag" \
+        && runuser -u dev -- "${git[@]}" -C "$FW" push --quiet /var/lib/dev/fake-origin.git HEAD:refs/heads/main "$tag"
+}
+# portal_release TAG [SED...]: the same for the portal (its origin is root's since step 6).
+portal_release() {
+    local tag=$1; shift
+    runuser -u dev -- sed -i -e "s/^\(\s*Version\s*=\s*\)\"[^\"]*\"/\1\"${tag#v}\"/" "$@" /var/lib/dev/work/main.go \
+        && runuser -u dev -- "${git[@]}" -C /var/lib/dev/work commit --quiet -am "$tag" \
+        && runuser -u dev -- "${git[@]}" -C /var/lib/dev/work tag "$tag" \
+        && "${git[@]}" -c safe.directory='*' -C /var/lib/dev/work push --quiet /var/lib/dev/origin.git HEAD:refs/heads/main "$tag"
+}
+check_all() { code -b "$JAR" -X POST "$P/api/updates/check" -H "Origin: $P" >/dev/null && run_updater; }
+update_all() { # update_all JSON: POST it to Update all, print the status code
+    code -b "$JAR" -X POST "$P/api/updates/install-all" -H "Origin: $P" -H 'Content-Type: application/json' -d "$1"
+}
+requests() { ls -l /var/lib/burrow/update/requests | awk 'NR > 1 {print $3 ":" $4, $NF}' | paste -sd ' '; }
+pid() { cat /run/fake-systemd/pid/burrow.service; }
+
+check_all; is "the updater exits 0" "$?" 0
+is "the app: v1.0.0 runs, and is the latest" "$(row fake)" "('v1.0.0', 'v1.0.0', '', False, 'idle')"
+
+# A release of each: the portal's is good; the app's new binary does not start.
+portal_release v9.9.11; is "the portal's release v9.9.11 is tagged" "$?" 0
+fake_release v1.1.0 -e 's|^func main() {$|&\n\tlog.Fatal("v1.1.0 does not start (the rehearsal made it so)")|'
+is "the app's release v1.1.0 (which does not start) is tagged" "$?" 0
+check_all; is "the updater exits 0" "$?" 0
+is "the portal: v9.9.11 to install" "$(row burrow)" "('v9.9.10', 'v9.9.11', 'v9.9.11', False, 'idle')"
+is "the app: v1.1.0 to install" "$(row fake)" "('v1.0.0', 'v1.1.0', 'v1.1.0', False, 'idle')"
+
+is "Update all needs the admin's password" "$(update_all '{"password":"nope","names":["burrow","fake"]}')" 401
+is "and this site's pages" "$(code -b "$JAR" -X POST "$P/api/updates/install-all" -H 'Origin: https://elsewhere.example' -H 'Content-Type: application/json' -d "{\"password\":\"$PASSWORD\"}")" 403
+is "nothing was asked for" "$(requests)" ""
+is "with it, Update all of what the page listed is accepted" "$(update_all "{\"password\":\"$PASSWORD\",\"names\":[\"burrow\",\"fake\"]}")" 202
+is "an install of each is asked for, as the portal's user" "$(requests)" "burrow:burrow install-burrow burrow:burrow install-fake"
+before=$(pid)
+echo "      (the updater's first run: the portal, building v9.9.11)"
+run_updater; is "the updater's first run exits 0" "$?" 0
+ck "the portal answers again" wait_up
+ck "it was restarted (a new process)" test "$(pid)" != "$before"
+is "it runs v9.9.11" "$(curl -sk "$P/api/version" | J "d['build']")" v9.9.11
+is "still logged in" "$(api GET /api/session | J "d['user']['name']")" Robin
+is "the portal: up to date" "$(row burrow)" "('v9.9.11', 'v9.9.11', '', False, 'idle')"
+is "the app waits for the next run, its request put back as the portal's user" "$(row fake) $(requests)" "('v1.0.0', 'v1.1.0', 'v1.1.0', False, 'queued') burrow:burrow install-fake"
+echo "      (the next run, which burrow-update.path starts on a server: the app)"
+run_updater; is "the updater's second run exits 0" "$?" 0
+is "the app: failed, and still runs v1.0.0, with v1.1.0 still to install" "$(row fake)" "('v1.0.0', 'v1.1.0', 'v1.1.0', False, 'failed')"
+has "its status says the previous version is back" "$(api GET /api/updates | J "[c['message'] for c in d if c['name'] == 'fake'][0]")" 'deploy/install.sh of fake v1\.1\.0 failed.*put back'
+has "its log, how" "$(api GET /api/updates/fake/log)" 'putting the previous binary back'
+is "and it answers through the portal" "$(api GET /fake/api/me | J "d['user']['name']")" Robin
+is "the portal is still up to date" "$(row burrow)" "('v9.9.11', 'v9.9.11', '', False, 'idle')"
+is "the requests were taken" "$(requests)" ""
+
+# Then a portal release that does not build, and an app release that is good.
+portal_release v9.9.12 -e '$a\
+func broken() { this is not Go }'
+is "the portal's release v9.9.12 (which does not build) is tagged" "$?" 0
+fake_release v1.2.0 -e '/v1.1.0 does not start/d'
+is "the app's release v1.2.0 is tagged" "$?" 0
+check_all; is "the updater exits 0" "$?" 0
+is "Update all without names: of each component with a newer release" "$(update_all "{\"password\":\"$PASSWORD\"}")" 202
+is "both are asked for" "$(requests)" "burrow:burrow install-burrow burrow:burrow install-fake"
+before=$(pid)
+run_updater; is "the updater's first run exits 0" "$?" 0
+is "the portal: failed, and still runs v9.9.11, untouched" "$(row burrow) $(pid)" "('v9.9.11', 'v9.9.12', 'v9.9.12', False, 'failed') $before"
+has "its status says why" "$(api GET /api/updates | J "[c['message'] for c in d if c['name'] == 'burrow'][0]")" '^building burrow v9\.9\.12 failed'
+is "the app still goes ahead, in the next run" "$(row fake) $(requests)" "('v1.0.0', 'v1.2.0', 'v1.2.0', False, 'queued') burrow:burrow install-fake"
+echo "      (the next run: the app, building v1.2.0)"
+run_updater; is "the updater's second run exits 0" "$?" 0
+is "the app: v1.2.0 runs" "$(row fake)" "('v1.2.0', 'v1.2.0', '', False, 'idle')"
+is "and answers through the portal" "$(api GET /fake/api/me | J "d['user']['name']")" Robin
+is "Update all of what has nothing newer is refused" "$(update_all "{\"password\":\"$PASSWORD\",\"names\":[\"fake\"]}")" 409
+is "and asks for nothing" "$(requests)" ""
+
+# A run stopped part-way (its time limit, a reboot) left an install "installing":
+# the next run, the only one, says that it did not finish.
+sed -i 's/"state": "idle"/"state": "installing"/' /var/lib/burrow/update/status/fake.json
+runuser -u burrow -- touch /var/lib/burrow/update/requests/check-burrow
+run_updater; is "the updater exits 0" "$?" 0
+is "the app: failed, not installing for ever" "$(row fake)" "('v1.2.0', 'v1.2.0', '', False, 'failed')"
+has "and says why" "$(api GET /api/updates | J "[c['message'] for c in d if c['name'] == 'fake'][0]")" 'the updater was stopped before this install finished'
 
 # ------------------------------------------------------------------ 7. uninstall
 step "7. deploy/uninstall.sh, install again, and --purge"

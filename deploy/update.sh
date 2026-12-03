@@ -52,6 +52,17 @@
 # the status itself. An install of Burrow itself restarts the portal; this
 # script is its own service, so it finishes and writes its status regardless.
 #
+# The portal goes first, and a run installs one component at most: what comes
+# after the install (the portal's "Update all" asks for several) is put back
+# as requests, as the portal's user, before the install starts, so that the
+# portal shows them waiting and they outlive this run if it is stopped; and
+# burrow-update.path starts the updater again when this run has ended. So
+# each install has the unit's time limit to itself, and the apps' installs
+# run the update.sh (and install-lib.sh) the portal's install left. One that
+# fails says so in its own status and does not stop the others. A component
+# left "checking" or "installing" by a run that was stopped part-way is
+# marked failed by the next run, which is the only one running.
+#
 # Testing without root: BURROW_UPDATE_TEST_ROOT=/some/dir makes every path
 # above relative to that directory and runs everything as the current user.
 # It is ignored when running as root.
@@ -136,6 +147,16 @@ fail() {
 g() {
     burrow_as_owner "$REPO" env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -oBatchMode=yes' \
         timeout "$GIT_TIMEOUT" git -C "$REPO" "$@"
+}
+
+# put_back ACTION NAME: leave a request for the next run. As the portal's
+# user: requests/ is the portal's, and anything it put there is followed with
+# its rights only.
+put_back() {
+    local f=$REQ_DIR/$1-$2
+    if [[ $EUID -eq 0 ]]; then runuser -u "$BURROW_USER" -- touch "$f"; else touch "$f"; fi \
+        || { echo "could not leave $1-$2 for the next run" >&2; return 0; }
+    echo "$1 $2: waits for the next run"
 }
 
 # do_request ACTION NAME CONF: the work, in a subshell whose output is the
@@ -243,7 +264,7 @@ run_request() {
 }
 
 main() {
-    local name action comp conf entries=() comps=() c
+    local name action comp conf entries=() comps=() order=() c i f st
     local -A want=()
 
     [[ -d "$REQ_DIR" && ! -L "$REQ_DIR" ]] || die "$REQ_DIR is not a directory: run Burrow's deploy/install.sh"
@@ -255,6 +276,18 @@ main() {
 
     WORK=$(mktemp -d)
     trap 'rm -rf "$WORK"' EXIT
+
+    # Nothing else runs while this holds the lock: a component still said to
+    # be checking or installing was left so by a run that was stopped.
+    for f in "$STATUS_DIR"/*.json; do
+        [[ -f "$f" ]] || continue
+        st=$(prev_field "$f" state '^(checking|installing)$')
+        name=$(basename "$f" .json)
+        [[ -n "$st" && "$name" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || continue
+        write_status "$name" failed "$(prev_field "$f" installed "$TAG_RE")" "$(prev_field "$f" latest "$TAG_RE")" \
+            "$(prev_field "$f" checked_utc "$TIME_RE")" "$(prev_field "$f" updated_utc "$TIME_RE")" \
+            "the updater was stopped before this ${st%ing} finished (the log shows how far it got)"
+    done
 
     # The requests: names only. Each entry is removed, whatever it is, before
     # anything is done about it, so a request is never run twice and a strange
@@ -282,14 +315,22 @@ main() {
     done
 
     # The portal first: an app's new installer may need the new install-lib.sh.
-    # From here on a failure is one request's, reported in its status; it
-    # does not stop the others.
-    set +e
     for c in burrow "${comps[@]}"; do
-        [[ -n "${want[$c]:-}" ]] || continue
+        if [[ -n "${want[$c]:-}" && " ${order[*]} " != *" $c "* ]]; then order+=("$c"); fi
+    done
+    # From here on a failure is one request's, reported in its status; it
+    # does not stop the others. An install is this run's last: what follows
+    # it is put back first (see the top of this file).
+    set +e
+    for i in "${!order[@]}"; do
+        c=${order[$i]}
         action=${want[$c]}
-        unset "want[$c]"
         if [[ "$c" == burrow ]]; then conf=$PORTAL_CONF; else conf=$APPS_DIR/$c.conf; fi
+        if [[ "$action" == install ]]; then
+            for name in "${order[@]:i+1}"; do put_back "${want[$name]}" "$name"; done
+            run_request "$action" "$c" "$conf"
+            break
+        fi
         run_request "$action" "$c" "$conf"
     done
 }

@@ -9,6 +9,8 @@ export const installation = () => test.info().project.metadata;
 
 /** The version the portal under test is, as main.go has it ("v0.3.0"). */
 export const PORTAL_VERSION = `v${/\bVersion\s*=\s*"([^"]+)"/.exec(readFileSync(join(import.meta.dirname, '..', 'main.go'), 'utf8'))[1]}`;
+/** The portal's next release ("v0.4.1"), which the stand-in updater can install (serve.js). */
+export const PORTAL_NEXT = PORTAL_VERSION.replace(/\d+$/, (n) => String(Number(n) + 1));
 
 /** The first user, made by 01-auth.spec.js: an admin. */
 export const ALEX = { name: 'Alex', password: 'alex-e2e-password' };

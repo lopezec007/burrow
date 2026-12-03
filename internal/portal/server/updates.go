@@ -7,6 +7,11 @@ package server
 //	POST /api/updates/check           admin: asks for a check of every component (202)
 //	POST /api/updates/{name}/install  admin: {password}, the admin's own, checked again (202);
 //	                                  409 when there is no newer release to install (update is "")
+//	POST /api/updates/install-all     admin: {password, names?}: Update all, an install of each
+//	                                  component named (what the page listed and the admin
+//	                                  confirmed), or without names of each with a newer release
+//	                                  (202); 409 when one named has none, or without names when
+//	                                  none has
 //	GET  /api/updates/{name}/log      admin: text/plain, the last run's output
 //
 // "running" is the version the component answers with now ("" when it is
@@ -17,6 +22,12 @@ package server
 // than latest: the check is older than an install (by hand, say). "state"
 // is idle, queued (asked for, not yet picked up by the updater), checking,
 // installing or failed.
+//
+// Update all leaves one install request per component, the portal's first.
+// The updater installs one component per run, the portal first, and puts
+// the rest back as requests (queued) for its next run, which the portal's
+// restart does not interrupt; one that fails does not stop the others, and
+// each component's status says how its own install went.
 
 import (
 	"context"
@@ -32,6 +43,7 @@ func init() {
 		mux.HandleFunc("GET /api/updates", s.admin(s.listUpdates))
 		mux.HandleFunc("POST /api/updates/check", s.admin(s.checkUpdates))
 		mux.HandleFunc("POST /api/updates/{name}/install", s.admin(s.installUpdate))
+		mux.HandleFunc("POST /api/updates/install-all", s.admin(s.installAll))
 		mux.HandleFunc("GET /api/updates/{name}/log", s.admin(s.updateLog))
 	})
 }
@@ -126,27 +138,90 @@ func (s *Server) installUpdate(w http.ResponseWriter, r *http.Request) {
 	if !s.passwordOK(w, r, currentUser(r).ID, body.Password, http.StatusUnauthorized) {
 		return
 	}
-	if st := s.Updates.Status(c.Name); st.State == updates.Checking || st.State == updates.Installing {
-		writeErr(w, store.Conflict("%s is being updated already", c.Title))
-		return
-	}
-	// Only what the page offers: the updater would install the newest tag,
-	// which may well be what already runs (installed by hand since the last
-	// check), and run the installer and restart for nothing.
 	for _, row := range s.updateRows(r.Context()) {
-		if row.Name != c.Name || row.Update != "" {
+		if row.Name != c.Name {
 			continue
 		}
-		if row.Latest == "" {
-			writeErr(w, store.Conflict("nothing is known yet about the releases of %s: check for updates first", c.Title))
-		} else {
-			writeErr(w, store.Conflict("%s runs %s and the latest release known is %s: there is nothing newer to install (check for updates to look again)", c.Title, row.Running, row.Latest))
+		if err := notInstallable(row); err != nil {
+			writeErr(w, err)
+			return
 		}
-		return
 	}
 	if err := s.Updates.Request(updates.Install, c.Name); err != nil {
 		writeErr(w, err)
 		return
+	}
+	writeJSON(w, http.StatusAccepted, s.updateRows(r.Context()))
+}
+
+// notInstallable says why a row's Install is not offered, or nil when it is.
+// Only what the page offers: the updater would install the newest tag, which
+// may well be what already runs (installed by hand since the last check),
+// and run the installer and restart for nothing.
+func notInstallable(row updateRow) error {
+	switch {
+	case row.State == updates.Checking || row.State == updates.Installing:
+		return store.Conflict("%s is being updated already", row.Title)
+	case row.Update != "":
+		return nil
+	case row.Latest == "":
+		return store.Conflict("nothing is known yet about the releases of %s: check for updates first", row.Title)
+	default:
+		return store.Conflict("%s runs %s and the latest release known is %s: there is nothing newer to install (check for updates to look again)", row.Title, row.Running, row.Latest)
+	}
+}
+
+// installAll is Update all: an install of each component the admin named,
+// each of which must be installable as its own Install button is; without
+// names, of every component that is. The requests are left in the
+// components' order, the portal first, so that an updater started by the
+// first of them takes the portal first even if it sees no other yet.
+func (s *Server) installAll(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Password string   `json:"password"`
+		Names    []string `json:"names"`
+	}
+	if err := decode(w, r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !s.passwordOK(w, r, currentUser(r).ID, body.Password, http.StatusUnauthorized) {
+		return
+	}
+	if body.Names != nil && len(body.Names) == 0 {
+		writeErr(w, store.Invalid("names: at least one component, or leave it out for all that have a newer release"))
+		return
+	}
+	named := map[string]bool{}
+	for _, name := range body.Names {
+		if _, ok := s.component(name); !ok {
+			writeErr(w, store.ErrNotFound)
+			return
+		}
+		named[name] = true
+	}
+	var todo []string
+	for _, row := range s.updateRows(r.Context()) {
+		err := notInstallable(row)
+		switch {
+		case body.Names == nil && err == nil:
+			todo = append(todo, row.Name)
+		case named[row.Name] && err != nil:
+			writeErr(w, err)
+			return
+		case named[row.Name]:
+			todo = append(todo, row.Name)
+		}
+	}
+	if len(todo) == 0 {
+		writeErr(w, store.Conflict("there is nothing to install: no component has a newer release known than what it runs (check for updates to look again)"))
+		return
+	}
+	for _, name := range todo {
+		if err := s.Updates.Request(updates.Install, name); err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusAccepted, s.updateRows(r.Context()))
 }

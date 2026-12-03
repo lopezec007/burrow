@@ -26,6 +26,15 @@ func TestRequest(t *testing.T) {
 	if err := d.Request(Check, "squirrel"); err != nil {
 		t.Fatalf("asking twice: %v", err)
 	}
+	// One the updater put back for its next run is its own (root's): asking
+	// for it again is still no error, and leaves it as it is.
+	if err := os.WriteFile(filepath.Join(string(d), "requests", "install-packrat"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Request(Install, "packrat"); err != nil {
+		t.Fatalf("asking for what waits already, someone else's: %v", err)
+	}
+	os.Remove(filepath.Join(string(d), "requests", "install-packrat"))
 	fi, err := os.Stat(filepath.Join(string(d), "requests", "check-squirrel"))
 	if err != nil || fi.Size() != 0 {
 		t.Fatalf("request file: %v %v", fi, err)
