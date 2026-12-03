@@ -204,11 +204,13 @@ redirects is not the portal.
 
 ## 8. Not done
 
-- Tracker's and Magpie's phones do not come through the portal (Tracker's
-  API is on its own port and Magpie's is `magpie serve`, both without a
-  login), so there is nothing yet for Burrow to vouch for. Each needs its
-  phone API served under `/<app>/` behind the portal, and its Android app
-  the dozen lines of section 5.
+- Tracker's phones do not come through the portal (its API is on a port of
+  its own, without a login), so there is nothing yet for Burrow to vouch
+  for. It needs its phone API served under `/tracker/` behind the portal,
+  and its Android app the dozen lines of section 5. (Planner's app does this
+  since its 1.3.0 and Magpie's since its 0.3.0, with Magpie 0.7.0: Magpie's
+  web UI passes the phone's requests on to the engine's API, which had been
+  on a port of its own too.)
 - A user without a password cannot choose their first one on the phone; the
   browser's login page does that.
 - One account at a time.
