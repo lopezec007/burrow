@@ -5,6 +5,19 @@ page shows the entries between what runs and the newest release when it
 offers an update; docs/design.md ("Release notes") has the format, which
 every app's CHANGELOG.md follows too.
 
+## 0.7.0 (2026-12-10)
+
+### Changed
+- The title bar is a fixed frame above the page in every app: only the page under it scrolls, and nothing an app pins there moves when you scroll.
+- A page's controls sit beside the page links when they fit on one line, and otherwise get a line of their own; they no longer wrap half and half.
+- On a narrow window the title bar is the name and your menu, then the page links, then the page's controls, each on its own line.
+- Page Up, Page Down, Home, End, Space and the arrow keys scroll the page wherever the focus is.
+- Apps built on 0.6 need a small change to anything they pin under the title bar; ui/README.md ("Moving an app from 0.6 to 0.7") lists them.
+
+### Fixed
+- A table's pinned header and other pinned parts could shift a few pixels as scrolling began, or lose their top edge to the title bar.
+- Between about 1100 and 1340 pixels wide, a page with many controls left one stranded on a second line with the page links between the rows.
+
 ## 0.6.0 (2026-12-03)
 
 ### Changed

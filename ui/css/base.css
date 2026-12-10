@@ -6,9 +6,14 @@
 
 /* ---------- base ---------- */
 * { box-sizing: border-box; }
+/* The page is a frame that does not scroll: the title bar, and under it
+   <main>, which alone scrolls. So the bar is always there and as wide as the
+   window, and nothing in a page has to know how tall it is: what a page pins
+   (a table's header band, a list beside its section) is pinned against the
+   top of <main>. */
 html { height: 100%; }
 body {
-  margin: 0; min-height: 100%;
+  margin: 0; height: 100vh; height: 100dvh; overflow: hidden;
   font-family: var(--font); font-size: 14px; color: var(--fg); background: var(--bg);
   display: flex; flex-direction: column;
 }
@@ -49,32 +54,30 @@ kbd + kbd { margin-left: 3px; }
 code { font-family: var(--mono); font-size: 12.5px; padding: 0 3px; border-radius: 3px; background: var(--code-bg); }
 
 /* ---------- title bar (js/shell.js builds it) ----------
-   The same in every app, left to right: the Burrow button, the app's icon
-   and name, its pages, the current page's controls, the version, the
-   Settings gear and the user.
+   The same in every app, left to right: the Burrow button and the app's icon
+   and name (.topbar-lead), its pages (.nav), the current page's controls
+   (.toolbar), and the version, the Settings gear and the user (.topbar-side).
 
-   Fixed rather than sticky, so it stays as wide as the window when a wide
-   table scrolls the page sideways (a sticky bar scrolled off to the left with
-   the page and the rows showed through beside it). The body makes room for
-   it (--topbar-h is its measured height, set by the shell), and the strip
-   under it (::after) hides what scrolls up through the gap beneath it.
-
-   That strip is part of the title bar, above everything pinned under it,
-   so it stops --gap-overlap short of where a pinned header band's frame
-   begins: flush with it, the strip's edge was rounded onto the band's top
-   border at any zoom or screen scale that is not a whole number of device
-   pixels per CSS pixel (90%, 110%, 125%...), and the border faded or went.
-   The rest of the gap is main::before's, which lies under the band. */
+   It is the first row of the frame (body), never over the page. On one line
+   when everything fits. When the page's controls do not fit beside the rest
+   they get a line of their own, the window's whole width (.stacked); when
+   the pages do not fit beside the name and the user either, they get one
+   too (.nav-below). The shell decides which by measuring what is in the bar
+   (js/shell.js, fitTopbar), not by the window's width: how much room the
+   pages and the controls need is the app's and the page's business. */
 .topbar {
-  display: flex; align-items: center; gap: 6px 10px; padding: 8px 16px; flex-wrap: wrap;
+  flex: 0 0 auto; position: relative; z-index: 10; min-height: 49px;
+  display: grid; grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+  grid-template-areas: "lead nav tools side"; align-items: center; gap: 6px 10px; padding: 8px 16px;
   border-bottom: 1px solid var(--border); background: var(--bg-alt);
-  position: fixed; top: 0; left: 0; right: 0; z-index: 10; min-height: 49px;
 }
-.topbar::after {
-  content: ''; position: absolute; left: 0; right: 0; top: 100%; height: calc(var(--page-gap) - var(--gap-overlap));
-  margin-top: 1px; background: var(--bg); pointer-events: none;
-}
-body { padding-top: var(--topbar-h, 49px); }
+.topbar-lead { grid-area: lead; display: flex; align-items: center; gap: 10px; }
+.topbar-side { grid-area: side; display: flex; align-items: center; gap: 10px; }
+.topbar.stacked { grid-template-areas: "lead nav . side" "tools tools tools tools"; }
+.topbar.nav-below { grid-template-columns: max-content minmax(0, 1fr) max-content; grid-template-areas: "lead . side" "nav nav nav"; }
+.topbar.nav-below.stacked { grid-template-areas: "lead . side" "nav nav nav" "tools tools tools"; }
+.topbar.nav-below:not(.stacked) .toolbar { display: none; } /* nothing in it: no line for it */
+.topbar.nav-below .nav { overflow-x: auto; scrollbar-width: none; } /* more pages than a phone is wide */
 /* The Burrow button: the way to the other apps and back to the portal. */
 .burrow-btn {
   flex: 0 0 auto; width: 30px; height: 30px; padding: 0; margin-left: -4px;
@@ -86,9 +89,9 @@ body { padding-top: var(--topbar-h, 49px); }
 .brand { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; letter-spacing: 0.01em; color: var(--fg); text-decoration: none; flex: 0 0 auto; }
 .brand svg { display: block; }
 /* Page navigation: a joined group of buttons, the current page in accent. */
-.nav { display: flex; gap: 0; flex: 0 0 auto; }
+.nav { grid-area: nav; display: flex; gap: 0; min-width: 0; }
 .nav a {
-  display: inline-flex; align-items: center; min-height: 30px; padding: 4px 11px;
+  flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 30px; padding: 4px 11px;
   border: 1px solid var(--border); margin-left: -1px; background: var(--bg-alt);
   color: var(--fg); text-decoration: none; white-space: nowrap;
 }
@@ -103,21 +106,10 @@ body { padding-top: var(--topbar-h, 49px); }
   background: transparent; border: 1px solid transparent; border-radius: var(--radius); color: var(--fg);
 }
 .icon-btn:hover, .icon-btn[aria-current="page"] { background: var(--bg-hover); border-color: var(--border); }
-/* The current page's own controls (filters, date range, export...). The
-   toolbar takes the room left beside the navigation, but never less than
-   about 360px: squeezed narrower its controls stacked one per line and the
-   title bar (and with it every sticky table header under it) grew hundreds of
-   pixels tall. When that room is not there the title bar wraps and the
-   toolbar gets a line of its own (see the media query below). */
-.toolbar { display: flex; gap: 6px; align-items: center; flex: 1 1 360px; flex-wrap: wrap; min-width: 0; }
-@media (max-width: 1100px) {
-  /* Burrow, brand, navigation, version, settings and user on the first line;
-     the page's controls on a full-width line under them. */
-  .toolbar { order: 1; flex-basis: 100%; }
-  .toolbar:not(:has(.slot > *)) { display: none; } /* a page without controls takes no line */
-  /* The version, the gear and the user keep to the right: the first of them that shows takes the room. */
-  .version, .version:empty + .icon-btn, .version:empty + .user { margin-left: auto; }
-}
+/* The current page's own controls (filters, date range, export...): beside
+   the pages when they fit there on one line, else on a line of their own
+   (.stacked), where they wrap only if the whole window is too narrow. */
+.toolbar { grid-area: tools; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
 /* A phone-sized window: the brand keeps its icon, the navigation tightens,
    and the version (a tooltip's worth of detail) makes room. */
 @media (max-width: 720px) {
@@ -125,9 +117,7 @@ body { padding-top: var(--topbar-h, 49px); }
   .brand.has-icon { font-size: 0; gap: 0; }
   .nav a { padding: 4px 8px; }
   .version { display: none; }
-  .version + .icon-btn, .version + .user { margin-left: auto; }
   main { padding-left: 10px; padding-right: 10px; }
-  main::before { margin-left: -10px; margin-right: -10px; }
   .modal-backdrop { padding: 12px; }
 }
 .toolbar .spacer { flex: 1; }
@@ -160,21 +150,16 @@ body { padding-top: var(--topbar-h, 49px); }
    toolbar (js/shell.js); a slot lays its children out as if it were not there. */
 .slot { display: contents; }
 
-/* The gap between the title bar and the content is a sticky strip in the page
-   colour (not padding), so sticky header rows pin at their resting place and
-   rows scrolling past are hidden under the strip. It lies under what pins
-   there (z-index 9) and over rows. Being in <main>, it would move off to the
-   left with a wide table that scrolls the page sideways: its colour is
-   painted on far to the right of it (border-image-outset, which draws
-   without making the page any wider), so the gap stays covered there too
-   below the title bar's own strip (.topbar::after). */
-main { padding: 0 16px var(--page-gap); flex: 1; min-width: 0; }
-main::before {
-  content: ''; display: block; position: sticky; top: calc(var(--topbar-h, 48px) - 1px); z-index: 8;
-  height: calc(var(--page-gap) + 1px + var(--gap-overlap)); margin: 0 -16px calc(-1px - var(--gap-overlap));
-  background: var(--bg);
-  border-image: linear-gradient(var(--bg), var(--bg)) fill 0 / 0 / 0 10000px 0 0;
-}
+/* <main> is what scrolls, up and down and (a table wider than the window)
+   sideways. The gap under the title bar is its padding: a page starts
+   --page-gap below the bar and scrolls up to the bar's edge. What a page
+   pins is pinned inside that padding (browsers measure `top` from the
+   content edge of what scrolls), so `position: sticky; top: 0` rests at the
+   gap, where a page starts, and stays there: nothing to add up. (A table's
+   header band, below, is `top: 1px`: its frame is drawn over the table's
+   border.) */
+main { flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; padding: var(--page-gap) 16px; }
+main:focus { outline: none; }
 .empty { color: var(--fg-muted); padding: 24px; text-align: center; }
 .hint { color: var(--fg-muted); margin: 0 0 12px; }
 .hint.notice { padding: 8px 12px; border-radius: var(--radius); background: var(--orange-bg); color: var(--fg); }
@@ -225,22 +210,34 @@ main::before {
 .row > * { padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; min-width: 0; }
 /* (.entry: a row an app lays out itself, with its own hover.) */
 .row:not(.header):not(.editing):not(.detail):not(.group-row):not(.total-row):not(.entry):hover { background: var(--bg-hover); }
-/* The header row: a tinted, framed band pinned under the title bar. The row
-   itself is a square page-colour backing; the pseudo-element over it (behind
-   the cells) is the tinted frame, 1px wider so it covers the table border. */
+/* The header row: a tinted, framed band pinned under the title bar, at the
+   gap where a table that starts the page rests (so it never moves). The row
+   itself is a square page-colour backing; ::before over it (behind the
+   cells) is the tinted frame, 1px wider so it covers the table border;
+   ::after, behind that, keeps the gap above the band in the page's colour
+   while rows scroll up under it (it is the band's own, so no seam can open
+   between the two at any zoom, and it goes sideways with a wide table; it
+   reaches a few pixels past the table's sides and past the top of <main>,
+   which cuts it off, so that no part of a pixel of the table's border or
+   of a row is left uncovered at a fractional zoom). */
 .row.header {
   background: var(--bg); color: var(--header-fg); font-weight: 600; font-size: 12px;
   text-transform: uppercase; letter-spacing: 0.04em; min-height: 36px;
-  position: sticky; top: calc(var(--topbar-h, 48px) + var(--page-gap) + 1px); z-index: 9;
+  position: sticky; top: 1px; z-index: 9;
 }
 .row.header::before {
   content: ''; position: absolute; inset: -1px; z-index: -1;
   background: var(--header-bg); border: 1px solid var(--header-border);
   border-radius: var(--radius) var(--radius) 0 0; box-shadow: var(--header-shadow);
 }
+.row.header::after {
+  content: ''; position: absolute; left: -3px; right: -3px; top: calc(-5px - var(--page-gap)); height: calc(var(--page-gap) + 12px);
+  z-index: -2; background: var(--bg); pointer-events: none;
+}
 /* A table further down a page (not the first thing under the title bar)
    keeps its header in the flow. */
 .table.static-header .row.header { position: relative; top: auto; z-index: 1; }
+.table.static-header .row.header::after { display: none; }
 .row.header .sortable { cursor: pointer; user-select: none; gap: 3px; }
 .row.header .sortable:hover { color: var(--fg); }
 .row .num { justify-content: flex-end; font-variant-numeric: tabular-nums; }
@@ -449,7 +446,7 @@ main.page-login { display: flex; justify-content: center; padding-top: 8vh; }
 .live-table .row > .ed.center { padding-left: 8px; padding-right: 8px; }
 .live-table .row {
   /* a draft scrolled into view clears the pinned header row */
-  scroll-margin-top: calc(var(--topbar-h, 48px) + var(--page-gap) + 44px); scroll-margin-bottom: 12px;
+  scroll-margin-top: calc(var(--page-gap) + 44px); scroll-margin-bottom: 12px;
 }
 .live-table > .empty { border-top: 1px solid var(--border); padding: 20px; }
 .live-table .row > .ed input[type="checkbox"] { width: 15px; height: 15px; margin: 0; cursor: pointer; }
@@ -511,11 +508,11 @@ main.page-login { display: flex; justify-content: center; padding-top: 8vh; }
 /* ---------- a page of sections: the list on the left, the chosen one beside it ----------
    (an app's Settings; the portal's admin pages) */
 .settings-layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 22px; align-items: start; }
-/* (z-index: above the strip that fills the gap under the title bar, main::before,
-   which would otherwise lie over the top edge of the first entry.) */
+/* (--view-h is the height of what <main> shows, kept by the shell: the list
+   is never taller than that, and scrolls in itself when it is longer.) */
 .settings-nav {
-  position: sticky; top: calc(var(--topbar-h, 48px) + var(--page-gap)); z-index: 9;
-  max-height: calc(100vh - var(--topbar-h, 48px) - 2 * var(--page-gap)); overflow-y: auto;
+  position: sticky; top: 0; z-index: 9;
+  max-height: calc(var(--view-h, 100vh) - 2 * var(--page-gap)); overflow-y: auto;
   display: flex; flex-direction: column; gap: 1px;
 }
 .settings-nav-group {
@@ -552,9 +549,9 @@ main.page-login { display: flex; justify-content: center; padding-top: 8vh; }
 .print-only { display: none; }
 @media print {
   @page { margin: 9mm; }
-  body { background: #fff; font-size: 11px; padding-top: 0; }
-  .topbar, #toast, .popover, .modal-backdrop, main::before { display: none !important; }
-  main { padding: 0; }
+  body { background: #fff; font-size: 11px; display: block; height: auto; overflow: visible; }
+  .topbar, #toast, .popover, .modal-backdrop, .row.header::after { display: none !important; }
+  main { padding: 0; overflow: visible; }
   .print-only { display: block; }
   .row .actions, .settings-nav { display: none !important; }
   .settings-layout { display: block; }

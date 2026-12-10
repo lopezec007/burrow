@@ -8,12 +8,7 @@ body.login-mode .topbar .brand { gap: 8px; }
 main.page-login { align-items: flex-start; }
 
 /* ---------- pages are a column of readable width ---------- */
-/* The strip that keeps the gap under the title bar clear (base.css,
-   main::before) reaches a few pixels into the content, for the header rows
-   that pin under it. A page that begins with something else starts below
-   that reach, or the strip paints over its top edge. The room is the page's
-   own: padding on <main> would move the strip down with it. */
-.portal-page { max-width: 1100px; margin: 0 auto; padding-top: calc(1px + var(--gap-overlap)); }
+.portal-page { max-width: 1100px; margin: 0 auto; }
 .portal-page > h1 { display: flex; align-items: baseline; gap: 10px; }
 .portal-page > h1 .muted { font-size: 13px; font-weight: 400; }
 
@@ -25,9 +20,7 @@ main.page-login { align-items: flex-start; }
   color: var(--fg); text-decoration: none; min-height: 92px;
 }
 .app-tile:hover { border-color: var(--accent); background: var(--bg-hover); }
-/* The focus ring is drawn outside the tile, which for the first row is where
-   the strip is: the focused tile goes over it. */
-.app-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; position: relative; z-index: 9; }
+.app-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .app-tile .app-icon { grid-row: 1 / span 2; width: 52px; height: 52px; border-radius: 12px; display: block; }
 .app-tile .app-icon.none {
   display: flex; align-items: center; justify-content: center;

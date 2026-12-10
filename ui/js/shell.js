@@ -32,6 +32,8 @@
 // where ctx = {
 //   main,      the element to render into (empty; laid out as <main> itself)
 //   toolbar,   the title bar slot for the page's own controls (empty; laid out as the toolbar itself)
+//   scroller,  what scrolls: <main>, never the window. For a page's own measuring and observers
+//              (its clientHeight is the room under the title bar; an IntersectionObserver's root)
 //   params,    URLSearchParams from the hash, e.g. #/ledger?account=3
 //   setParams(obj, {replace = true}),  rewrite the hash's params without remounting
 //   navigate(hash),                    go to another page, e.g. navigate('#/ledger?budget_item=9')
@@ -51,7 +53,7 @@
 
 import { el, toast, contrastText, userColor as defaultUserColor } from './util.js';
 import { makeReq } from './api.js';
-import { closePopover, closeModals, menuButton } from './widgets.js';
+import { closePopover, closeModals, menuButton, overlayOpen } from './widgets.js';
 import { icon, burrowMark, svgDataURL } from './icons.js';
 
 // ---------------------------------------------------------------- state (one shell per page)
@@ -120,15 +122,95 @@ function buildTopbar() {
     }, icon('gear', { size: 18 })) : null,
     user: el('div', { class: 'user', id: 'user' }),
   };
-  topbar.replaceChildren(...[dom.burrow, dom.brand, dom.nav, dom.toolbar, dom.version, dom.gear, dom.user].filter(Boolean));
+  dom.lead = el('div', { class: 'topbar-lead' }, dom.burrow, dom.brand);
+  dom.side = el('div', { class: 'topbar-side' }, ...[dom.version, dom.gear, dom.user].filter(Boolean));
+  topbar.replaceChildren(dom.lead, dom.nav, dom.toolbar, dom.side);
 
-  // The title bar's exact height as a CSS variable, so the body makes room
-  // for it and sticky things (table header rows) sit just beneath it however
-  // the toolbar wraps.
-  const sync = () => document.documentElement.style.setProperty('--topbar-h', `${topbar.getBoundingClientRect().height}px`);
-  new ResizeObserver(sync).observe(topbar);
-  sync();
+  // What is in the bar decides how it is laid out, whenever any of it changes:
+  // the window's width, the page's controls, a name that arrives.
+  let asked = false;
+  const refit = () => { if (asked) return; asked = true; requestAnimationFrame(() => { asked = false; fitTopbar(); }); };
+  new ResizeObserver(() => fitTopbar()).observe(topbar);
+  const changes = new MutationObserver(refit);
+  for (const part of [dom.lead, dom.nav, dom.toolbar, dom.side]) {
+    changes.observe(part, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
+  fitTopbar();
+
+  // How much of the page <main> shows, for what must fit inside it (a pinned
+  // list that scrolls in itself: base.css, .settings-nav).
+  const view = () => document.documentElement.style.setProperty('--view-h', `${main.clientHeight}px`);
+  new ResizeObserver(view).observe(main);
+  view();
+
+  // <main> scrolls, not the window. The browser sends the scrolling keys to
+  // whatever holds the focus, so with the focus on nothing (or on something
+  // in the title bar) they would do nothing: they are passed on here. On
+  // window, after the page's own handlers: a key a page has taken is its.
+  window.addEventListener('keydown', scrollKeys);
 }
+
+/**
+ * Lay the title bar out for what is in it. On one line if everything fits:
+ * the name, the pages, the page's controls, the user. If the name, the pages
+ * and the user do not fit a line together, the pages go below (.nav-below),
+ * and the controls below them. Otherwise, if the controls would wrap beside
+ * the pages, they get a line of their own (.stacked) and all its width.
+ *
+ * Measured, not asked of the window's width: an app with eight pages, or a
+ * page with ten controls, needs more room than one with three. The widths
+ * read here are natural ones (the bar's columns are max-content), and the
+ * trial happens before anything is painted.
+ */
+function fitTopbar() {
+  if (!dom) return;
+  const bar = dom.topbar;
+  bar.classList.remove('nav-below', 'stacked');
+  const boxes = [...dom.toolbar.querySelectorAll('*')].filter((e) => e.offsetWidth > 0 && e.offsetHeight > 0);
+  const tools = boxes.length > 0;
+  const cs = getComputedStyle(bar);
+  const room = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const gap = parseFloat(cs.columnGap) || 0;
+  const width = (e) => (e ? e.getBoundingClientRect().width : 0);
+  const parts = [dom.lead, dom.nav, dom.side].map(width).filter((w) => w > 0);
+  const fixed = parts.reduce((a, b) => a + b, 0) + gap * Math.max(0, parts.length - 1);
+  if (fixed > room + 0.5) {
+    bar.classList.add('nav-below');
+    if (tools) bar.classList.add('stacked');
+    return;
+  }
+  if (!tools) return;
+  // The controls, beside the pages: on one line there? (A line of them is as tall as its tallest.)
+  const line = Math.max(...boxes.map((e) => e.offsetHeight));
+  if (dom.toolbar.offsetHeight > line * 1.5 || dom.toolbar.scrollWidth > dom.toolbar.clientWidth + 1) bar.classList.add('stacked');
+}
+
+/** Page Up, Page Down, Home, End, Space and the arrows scroll <main> when the browser would have scrolled nothing. */
+function scrollKeys(e) {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !dom || overlayOpen()) return;
+  const t = e.target;
+  const main = dom.main;
+  if (!(t instanceof Element) || main.contains(t)) return; // inside <main> the browser scrolls it
+  if (t !== document.body && t !== document.documentElement) {
+    // In the title bar: a field keeps its keys, and Space on a button or a link is a press.
+    if (!dom.topbar.contains(t) || t.closest('input, textarea, select, [contenteditable]')) return;
+    if (e.key === ' ') return;
+  }
+  const page = Math.max(40, main.clientHeight - 40);
+  const by = { PageDown: page, PageUp: -page, ArrowDown: 40, ArrowUp: -40, ' ': e.shiftKey ? -page : page }[e.key];
+  if (by !== undefined) main.scrollBy({ top: by });
+  else if (e.key === 'Home') main.scrollTo({ top: 0 });
+  else if (e.key === 'End') main.scrollTo({ top: main.scrollHeight });
+  else return;
+  e.preventDefault();
+}
+
+/**
+ * The element that scrolls the page: <main>. A page that scrolls itself
+ * (back to the top after a filter, to a row) scrolls this, not the window.
+ */
+export const scroller = () => (dom ? dom.main : document.getElementById('main'));
 
 /** An app's icon as the portal sent it (SVG text): an <img>, so nothing in it can run. */
 const appIcon = (svgText) => (svgText ? el('img', { src: svgDataURL(svgText), alt: '', width: 18, height: 18 }) : null);
@@ -261,10 +343,10 @@ async function show() {
   dom.main.className = `page-${page.route}`;
   document.body.dataset.page = page.route; // for styles that depend on the page
   renderNav(page);
-  window.scrollTo(0, 0);
+  dom.main.scrollTo(0, 0);
 
   const ctx = {
-    main: pageMain, toolbar: pageToolbar, params, user: me,
+    main: pageMain, toolbar: pageToolbar, scroller: dom.main, params, user: me,
     setParams(obj, { replace = true } = {}) {
       if (seq !== mountSeq) return;
       const q = new URLSearchParams();

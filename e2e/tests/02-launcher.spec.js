@@ -42,9 +42,9 @@ test('open an app from its tile, and come back through the Burrow menu', async (
   expect(errors).toEqual([]);
 });
 
-// The strip that keeps the gap under the title bar clear (main::before) is
-// painted over whatever starts inside its reach: the first tile once lost
-// the top of its border to it.
+// Nothing of the shell lies over the top of a page (a strip that kept the gap
+// under the title bar clear once did: the first tile lost the top of its
+// border to it).
 const coveredAtTop = (page) => page.evaluate(() => {
   const first = [...document.querySelector('.portal-page').children].find((c) => c.getClientRects().length);
   const r = first.getBoundingClientRect();
@@ -58,8 +58,6 @@ for (const [width, height] of [[1300, 850], [800, 600], [390, 800]]) {
     for (const [route, ready] of [['#/apps', '.app-tile'], ['#/account', '#account-name'], ['#/users', '.ref-table'], ['#/tokens', '#tokens-table'], ['#/updates', '#updates-table']]) {
       await page.goto(`/${route}`);
       await expect(page.locator(ready).first()).toBeVisible();
-      // Polled: on a narrow window the title bar wraps, and the page moves
-      // down a moment later, when the shell has measured it.
       await expect.poll(() => coveredAtTop(page), { message: route }).toBeNull();
     }
     // The first tile's whole frame: every corner of it is the tile itself.

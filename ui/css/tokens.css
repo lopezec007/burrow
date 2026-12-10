@@ -26,8 +26,7 @@
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --row-h: 34px;
-  --page-gap: 12px; /* between the title bar and the content; sticky header rows rest here (base.css main::before) */
-  --gap-overlap: 3px; /* how far the gap strip reaches under the things pinned below it */
+  --page-gap: 12px; /* between the title bar and the content: <main>'s padding (what a page pins rests there: sticky, top 0) */
   /* A table's header row: a band tinted with the accent, framed a shade
      darker than the rows, its text darker than muted labels. */
   --header-bg: color-mix(in srgb, var(--accent) 9%, var(--bg-alt));

@@ -45,7 +45,7 @@ them out). From `js/app.js` the shared modules are `../_ui/js/…`; from
 ## `js/shell.js`: title bar, router, user
 
 ```js
-import { startApp, currentUser, updateUser, setVersion, navigate, portalURL, portalReady } from '../_ui/js/shell.js';
+import { startApp, currentUser, updateUser, setVersion, navigate, portalURL, portalReady, scroller } from '../_ui/js/shell.js';
 
 startApp({
   name: 'squirrel',            // the app's name in the portal's registry; marks it in the Burrow menu
@@ -72,12 +72,14 @@ startApp({
 });
 ```
 
-The title bar, left to right: the Burrow button `#btn-burrow` (a menu:
-"Burrow home", then the installed apps with their icons, the current one
-marked), the brand `.brand`, the pages `#nav`, the page's controls
-`#toolbar`, the version `#app-version`, the gear `#btn-settings`, the user
-`#user` (the button is `#user-menu`: "Account…" leads to the portal's
-`#/account`, "Log out" posts to the portal and goes there).
+The title bar, left to right: in `.topbar-lead` the Burrow button
+`#btn-burrow` (a menu: "Burrow home", then the installed apps with their
+icons, the current one marked) and the brand `.brand`; the pages `#nav`; the
+page's controls `#toolbar`; in `.topbar-side` the version `#app-version`, the
+gear `#btn-settings` and the user `#user` (the button is `#user-menu`:
+"Account…" leads to the portal's `#/account`, "Log out" posts to the portal
+and goes there). The bar is a row above `<main>`, which is what scrolls; how
+it lays these out at each width is the shell's ("The styles", below).
 
 Where things come from: the user from the app's own `GET api/me`
 (`{"user": {id, name, color, is_admin}}`); the app list and logging out
@@ -86,8 +88,10 @@ portal one level up (development) the Burrow menu is a disabled "Burrow is
 not running here" and the user menu has no way to log out.
 
 A page is a module exporting `mount(ctx)`, which may return a cleanup
-function. `ctx` is `{main, toolbar, params, setParams(obj, {replace}),
-navigate(hash), setTitle(text), user}`. `main` and `toolbar` are fresh
+function. `ctx` is `{main, toolbar, scroller, params, setParams(obj,
+{replace}), navigate(hash), setTitle(text), user}`. `scroller` is `<main>`
+itself, the one thing that scrolls (`scroller()` gives it to a module that
+has no `ctx`). `main` and `toolbar` are fresh
 **slots** inside `<main id="main">` and `#toolbar` (`display: contents`), so
 a page that is still loading when the next one is asked for fills nothing
 that is on screen; `<main>` itself gets `class="page-<route>"`, and `<body>`
@@ -191,25 +195,35 @@ with:
   `.row.header` (the pinned band; `.table.static-header` keeps it in the
   flow), `.row.group-row`, `.row.total-row`, `.row.detail`, `.row.new`,
   `.row.retired`, cells `.num`, `.center`, `.mono`, `.actions`, `.caret`.
-- **The top of a page**: the gap under the title bar is a sticky strip in
-  the page colour (`main::before`) that reaches `1px + var(--gap-overlap)`
-  into the content, so that a pinned `.row.header` rests under it without a
-  seam. A page that begins with anything else (a card, a tile, a chart)
-  must start below that reach, or the strip paints over its top edge: give
-  the page's own wrapper `padding-top: calc(1px + var(--gap-overlap))`. Not
-  `<main>`: the strip is inside it and moves down with its padding.
-- **What may lie over the pinned band**: nothing that ends at its frame. The
-  band (z-index 9) rests under the title bar (10), and the title bar's own
-  strip (`.topbar::after`, in the page colour) stops `--gap-overlap` short
-  of the band's top border; the rest of the gap is `main::before`'s (8),
-  which lies under the band. An edge laid exactly on the border line is
-  rounded onto it wherever a CSS pixel is not a whole number of device
-  pixels (zoom 90% or 110%, a screen scaled to 125%), and the border fades
-  or goes; it also cuts off the band's shadow above the border. So: an
-  element above the band must stop at least `--gap-overlap` short of it, and
-  anything meant to hide the rows in the gap belongs under the band, like
-  `main::before`. `e2e/tests/07-band.spec.js` checks this, at 1x, 1.1x and
-  1.25x, in both browsers.
+- **The frame**: `<body>` is as tall as the window and does not scroll. The
+  title bar is its first row and `<main>` the rest: `<main>` is the only
+  thing that scrolls, up and down and sideways, and its padding
+  (`--page-gap` above and below) is the gap under the title bar. The bar is
+  never over the page, so nothing needs its height: there is no
+  `--topbar-h`.
+- **Pinning something at the top of a page**: `position: sticky; top: 0`.
+  That is the place a page starts, the gap below the title bar (`top` is
+  measured from inside `<main>`'s padding), so what is pinned rests exactly
+  where it pins and scrolling never moves it. A second thing pinned under
+  the first adds the first one's height, nothing else. A table's
+  `.row.header` is pinned by `base.css` (at `top: 1px`: its frame is drawn
+  over the table's border); a row pinned under it is at `top: 37px`.
+- **What scrolls under a pinned thing** passes through the gap above it on
+  its way out. The table's band covers that itself (`.row.header::after`,
+  in the page colour, under the band's frame). Anything else an app pins
+  with content scrolling beneath it does the same: a pseudo-element of its
+  own, `bottom: 100%`, `--page-gap` high, in `var(--bg)`. Being the pinned
+  thing's own, it cannot part from it at any zoom.
+  `e2e/tests/07-band.spec.js` checks the band at 1x, 1.1x and 1.25x, in
+  both browsers.
+- **A page starts at the gap**, whatever it starts with: no padding of its
+  own at the top.
+- **The title bar lays itself out** by what is in it, measured, at any
+  width: the page's controls (`ctx.toolbar`) beside the pages when all of it
+  fits one line, else on a line of their own (`.topbar.stacked`); the pages
+  on a line below the name when even they do not fit (`.topbar.nav-below`).
+  An app styles what it puts in the toolbar, never where the toolbar goes.
+  `e2e/tests/12-frame.spec.js` checks it from 1500px to 320px.
 - **Editing in place**: `.cell-input`, `.cell-select`, `.cell-text`,
   `.invalid`.
 - **Bits**: `.chip` (`.small`, `.colored`), `.badge`, `.dot`, `kbd` /
@@ -232,6 +246,31 @@ What changes for code written against Squirrel's or Packrat's own copies:
 - Every URL becomes relative; `api.js` is built on `makeReq`.
 - `ctx.main` is a slot, not `<main>`: a class toggled on it is not on
   `<main>` (descendant selectors still match).
+
+## Moving an app from 0.6 to 0.7
+
+Until 0.7 the page scrolled under a fixed title bar, and everything an app
+pinned had to add up the bar's height. In an app written against that:
+
+- `top: calc(var(--topbar-h) + var(--page-gap) + N)` becomes `top: N`
+  (`+ 1px` for something that pinned with the table's band). `--topbar-h`
+  and `--gap-overlap` are gone: a rule that still uses either is invalid
+  and falls back to `top: auto`, which does not pin.
+- `padding-top: calc(1px + var(--gap-overlap))` on a page's wrapper (to
+  start clear of the old strip) is deleted; so is any z-index given to lift
+  something over the strip.
+- `window.scrollTo`, `window.scrollY` and `scroll` listeners on `window`
+  become `ctx.scroller` (in a page) or `scroller()` (from `shell.js`). The
+  window no longer scrolls.
+- An `IntersectionObserver` with a `rootMargin` (a list that loads more
+  before its end is in view) takes `root: ctx.scroller`: against the
+  window, the margin no longer reaches past `<main>`.
+- The room under the title bar is `ctx.scroller.clientHeight` (or
+  `var(--view-h)` in CSS), not `window.innerHeight` or `100vh` less the bar.
+- A `@media` rule that moved or wrapped the app's toolbar at some width is
+  deleted: the shell decides that by measuring.
+- Browser tests scroll `document.querySelector('main')`, and a test that
+  nothing is wider than the window measures `main.scrollWidth` too.
 - `refedit.js` no longer imports the app's `state.js`: call
   `configureRefTables` once. `rowActions(row)` (Packrat) is `actions(handle)`
   with `handle.row`. Colour columns where "no colour" is a value say
