@@ -11,6 +11,8 @@ const COLS = 7;
 
 export function mount(ctx) {
   const tools = Number(ctx.params.get('tools')) || 0;
+  // #/table?lone=1: nothing but a spacer and one small button, as a page with only a Refresh has.
+  if (ctx.params.get('lone')) ctx.toolbar.append(el('span', { class: 'spacer' }), el('button', { class: 'fake-tool icon-only', title: 'Refresh' }, 'Refresh'));
   if (tools) {
     ctx.toolbar.append(el('input', { class: 'filter-box', id: 'fake-filter', type: 'search', placeholder: 'Filter', 'aria-label': 'Filter' }));
     for (let i = 1; i <= tools; i++) ctx.toolbar.append(el('button', { class: 'fake-tool' }, `Control ${i}`));

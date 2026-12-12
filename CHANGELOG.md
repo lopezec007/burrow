@@ -5,6 +5,11 @@ page shows the entries between what runs and the newest release when it
 offers an update; docs/design.md ("Release notes") has the format, which
 every app's CHANGELOG.md follows too.
 
+## 0.7.1 (2026-12-12)
+
+### Fixed
+- A page with a single button in the title bar (a Refresh) showed it a few pixels low at some window widths; it now takes a line of its own there.
+
 ## 0.7.0 (2026-12-10)
 
 ### Changed

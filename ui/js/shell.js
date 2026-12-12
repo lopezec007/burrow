@@ -181,9 +181,11 @@ function fitTopbar() {
     return;
   }
   if (!tools) return;
-  // The controls, beside the pages: on one line there? (A line of them is as tall as its tallest.)
+  // The controls, beside the pages: on one line there? A line of them is as tall as its tallest, so anything
+  // more is a second line: even an empty one (a spacer that fitted where the lone button after it did not),
+  // which is only the gap between two lines high and puts that button a few pixels low.
   const line = Math.max(...boxes.map((e) => e.offsetHeight));
-  if (dom.toolbar.offsetHeight > line * 1.5 || dom.toolbar.scrollWidth > dom.toolbar.clientWidth + 1) bar.classList.add('stacked');
+  if (dom.toolbar.offsetHeight > line + 1 || dom.toolbar.scrollWidth > dom.toolbar.clientWidth + 1) bar.classList.add('stacked');
 }
 
 /** Page Up, Page Down, Home, End, Space and the arrows scroll <main> when the browser would have scrolled nothing. */

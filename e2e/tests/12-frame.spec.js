@@ -89,6 +89,26 @@ test('at no width are the controls half beside the pages and half below', async 
   await expect.poll(async () => (await bar(page)).cls).toBe('');
 });
 
+test('a lone button after a spacer is beside the pages, level with them, or on its own line: never a little lower', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto('/fake/?pages=2#/table?lone=1');
+  await expect(page.locator('.fake-tool')).toHaveCount(1);
+  const seen = new Set();
+  for (let width = 900; width >= 320; width -= 4) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const b = await bar(page);
+    seen.add(b.cls);
+    const at = `at ${width}px (${b.cls || 'one line'})`;
+    expect(b.overflows, `nothing reaches past the window ${at}`).toBe(false);
+    const [tool] = b.tools;
+    if (b.cls === '') expect(Math.abs(tool.mid - b.nav.mid), `the button level with the pages ${at}`).toBeLessThanOrEqual(1);
+    else expect(tool.top, `the button below the pages ${at}`).toBeGreaterThanOrEqual(b.nav.bottom);
+  }
+  expect(seen.has(''), 'it was beside the pages at some width').toBe(true);
+  expect([...seen].some((c) => c.includes('stacked')), 'and on its own line at another').toBe(true);
+});
+
 test('a phone: the name and the user, then the pages, then the controls', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('/fake/?pages=4#/table?tools=2');

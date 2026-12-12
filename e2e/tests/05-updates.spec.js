@@ -26,8 +26,10 @@ test('check for updates, install one with the password, read the log', async ({ 
   const asked = Date.now();
   await page.locator('#btn-check').click();
   await expect(page.locator('#btn-check')).toBeEnabled({ timeout: 10_000 });
-  const status = JSON.parse(readFileSync(join(installation().dir, 'update', 'status', 'fake.json'), 'utf8'));
-  expect(Date.parse(status.checked_utc)).toBeGreaterThan(asked - 2000);
+  // The updater's answer is awaited, not read once: the button is still enabled for a moment after the click,
+  // and a file read in that moment is the last check's (seen once in Firefox on a busy machine).
+  await expect.poll(() => Date.parse(JSON.parse(readFileSync(join(installation().dir, 'update', 'status', 'fake.json'), 'utf8')).checked_utc),
+    { message: 'the updater checked again after the click', timeout: 15_000 }).toBeGreaterThan(asked - 2000);
 
   // The button says what it installs, and installing asks for the admin's own password.
   await expect(fake.locator('.install')).toHaveText('Install v1.1.0');
