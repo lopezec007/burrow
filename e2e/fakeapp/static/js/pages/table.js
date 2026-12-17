@@ -4,7 +4,10 @@
 // plain to see, and it is wider than a phone, so the page scrolls sideways.
 //
 // #/table?tools=N puts N controls and a filter box in the title bar, for the
-// test of how the bar lays itself out (12-frame.spec.js).
+// test of how the bar lays itself out (12-frame.spec.js). With &panel=1 the
+// last of them opens a panel that hangs under it, as an app's filter panel
+// or sort menu does: in the toolbar, positioned out of its flow, far taller
+// than a line of controls and wide enough to reach past the toolbar's end.
 import { el } from '../../_ui/js/util.js';
 
 const COLS = 7;
@@ -16,6 +19,15 @@ export function mount(ctx) {
   if (tools) {
     ctx.toolbar.append(el('input', { class: 'filter-box', id: 'fake-filter', type: 'search', placeholder: 'Filter', 'aria-label': 'Filter' }));
     for (let i = 1; i <= tools; i++) ctx.toolbar.append(el('button', { class: 'fake-tool' }, `Control ${i}`));
+    if (ctx.params.get('panel')) {
+      const panel = el('div', {
+        id: 'fake-panel', hidden: true, role: 'group', 'aria-label': 'Panel',
+        style: { position: 'absolute', top: '100%', left: '0', marginTop: '4px', zIndex: '20', width: '420px', height: '360px', padding: '12px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' },
+      }, el('p', {}, 'A panel of controls'), el('input', { type: 'text', 'aria-label': 'In the panel' }));
+      const open = el('button', { class: 'fake-tool', id: 'fake-panel-btn', 'aria-expanded': 'false', 'aria-controls': 'fake-panel' }, 'Panel');
+      open.addEventListener('click', () => { panel.hidden = !panel.hidden; open.setAttribute('aria-expanded', String(!panel.hidden)); });
+      ctx.toolbar.append(el('span', { style: { position: 'relative' } }, open, panel));
+    }
     ctx.toolbar.append(el('span', { class: 'spacer' }), el('span', { class: 'label', id: 'fake-count' }, '120 rows'));
   }
   const cells = (text) => Array.from({ length: COLS }, (_, i) => el('div', { role: 'cell' }, text(i + 1)));

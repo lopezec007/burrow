@@ -109,6 +109,53 @@ test('a lone button after a spacer is beside the pages, level with them, or on i
   expect([...seen].some((c) => c.includes('stacked')), 'and on its own line at another').toBe(true);
 });
 
+test('a panel hanging from a control changes nothing of the bar: it takes none of the toolbar\'s room', async ({ page }) => {
+  // An app's filter panel or sort menu is in the toolbar's tree, positioned
+  // out of its flow. Counted as a control it was a very tall one, so controls
+  // that had wrapped beside the pages passed for one line of them and lost
+  // their own line while it was open; and one reaching past the toolbar's end
+  // passed for controls that do not fit, and sent them to a line of their own.
+  await page.setViewportSize({ width: 1500, height: 700 });
+  await page.goto('/fake/?pages=2#/table?tools=5&panel=1');
+  await expect(page.locator('.fake-tool')).toHaveCount(6);
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const panel = () => page.evaluate(() => {
+    const p = document.querySelector('#fake-panel').getBoundingClientRect(), t = document.querySelector('#toolbar').getBoundingClientRect();
+    const b = document.querySelector('#fake-panel-btn').getBoundingClientRect();
+    return { past: Math.round(p.right - t.right), height: Math.round(p.height), line: Math.round(b.height), under: Math.round(p.top - b.bottom), left: Math.round(p.left - b.left) };
+  });
+  const seen = { tall: new Set(), wide: new Set() };
+  for (let width = 1500; width >= 320; width -= 20) {
+    await page.setViewportSize({ width, height: 700 });
+    await frames();
+    const rest = await bar(page);
+    const at = `at ${width}px (${rest.cls || 'one line'})`;
+    await page.locator('#fake-panel-btn').click();
+    await expect(page.locator('#fake-panel')).toBeVisible();
+    await frames();
+    const open = await bar(page);
+    const p = await panel();
+    expect(p.height, 'the panel is far taller than a line of controls').toBeGreaterThan(8 * p.line);
+    expect([p.under, p.left], `the panel hangs under its button ${at}`).toEqual([4, 0]);
+    expect(open.cls, `the same layout with the panel open ${at}`).toBe(rest.cls);
+    expect({ bar: open.bar, lead: open.lead, nav: open.nav, side: open.side, tools: open.tools }, `nothing moved ${at}`)
+      .toEqual({ bar: rest.bar, lead: rest.lead, nav: rest.nav, side: rest.side, tools: rest.tools });
+    seen.tall.add(rest.cls);
+    if (p.past > 1) seen.wide.add(rest.cls);
+    // The width changing under an open panel is laid out as it is under a closed one.
+    await page.setViewportSize({ width: width - 10, height: 700 });
+    await frames();
+    const narrower = (await bar(page)).cls;
+    await page.locator('#fake-panel-btn').click();
+    await expect(page.locator('#fake-panel')).toBeHidden();
+    await frames();
+    expect((await bar(page)).cls, `the same layout once it is shut, 10px narrower than ${width}px`).toBe(narrower);
+  }
+  // Tried in every layout, and reaching past the toolbar's end while the controls were beside the pages.
+  expect([...seen.tall].sort()).toEqual(['', 'nav-below stacked', 'stacked']);
+  expect(seen.wide.has(''), 'the panel reached past the end of a toolbar beside the pages').toBe(true);
+});
+
 test('a phone: the name and the user, then the pages, then the controls', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('/fake/?pages=4#/table?tools=2');

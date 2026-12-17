@@ -162,12 +162,15 @@ function buildTopbar() {
  * page with ten controls, needs more room than one with three. The widths
  * read here are natural ones (the bar's columns are max-content), and the
  * trial happens before anything is painted.
+ *
+ * The controls are what takes room in the toolbar (flowBoxes). A panel an
+ * app hangs from one of them takes none, open or shut, and changes nothing.
  */
 function fitTopbar() {
   if (!dom) return;
   const bar = dom.topbar;
   bar.classList.remove('nav-below', 'stacked');
-  const boxes = [...dom.toolbar.querySelectorAll('*')].filter((e) => e.offsetWidth > 0 && e.offsetHeight > 0);
+  const boxes = flowBoxes(dom.toolbar);
   const tools = boxes.length > 0;
   const cs = getComputedStyle(bar);
   const room = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
@@ -184,8 +187,34 @@ function fitTopbar() {
   // The controls, beside the pages: on one line there? A line of them is as tall as its tallest, so anything
   // more is a second line: even an empty one (a spacer that fitted where the lone button after it did not),
   // which is only the gap between two lines high and puts that button a few pixels low.
+  // Or one of them alone wider than the room beside the pages, which wraps nowhere and runs past the end.
   const line = Math.max(...boxes.map((e) => e.offsetHeight));
-  if (dom.toolbar.offsetHeight > line + 1 || dom.toolbar.scrollWidth > dom.toolbar.clientWidth + 1) bar.classList.add('stacked');
+  const end = dom.toolbar.getBoundingClientRect().right;
+  const past = boxes.some((e) => e.getBoundingClientRect().right > end + 1);
+  if (dom.toolbar.offsetHeight > line + 1 || past) bar.classList.add('stacked');
+}
+
+/**
+ * The boxes that take room in the toolbar: the page's controls and what they
+ * are made of, laid out in its flow. Not what an app hangs from a control (a
+ * filter panel, a sort menu: positioned out of the flow, and in the toolbar's
+ * tree all the same), which is far taller than a line of controls and may
+ * reach past the toolbar's end without the controls being any the wider for
+ * it; nor what a box that clips or scrolls its contents holds, which is its
+ * own to lay out.
+ */
+function flowBoxes(root) {
+  const boxes = [];
+  (function walk(parent) {
+    for (const e of parent.children) {
+      if (!(e instanceof HTMLElement)) continue; // an icon's drawing
+      const cs = getComputedStyle(e);
+      if (cs.display === 'none' || cs.position === 'absolute' || cs.position === 'fixed') continue;
+      if (e.offsetWidth > 0 && e.offsetHeight > 0) boxes.push(e);
+      if (cs.overflowX === 'visible') walk(e);
+    }
+  })(root);
+  return boxes;
 }
 
 /** Page Up, Page Down, Home, End, Space and the arrows scroll <main> when the browser would have scrolled nothing. */

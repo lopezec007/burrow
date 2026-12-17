@@ -223,6 +223,10 @@ with:
   fits one line, else on a line of their own (`.topbar.stacked`); the pages
   on a line below the name when even they do not fit (`.topbar.nav-below`).
   An app styles what it puts in the toolbar, never where the toolbar goes.
+  What is measured is what takes room in the toolbar: a panel hung from a
+  control (`position: absolute` under a `position: relative` wrapper, a
+  filter panel or a sort menu) is in the toolbar's tree and is not counted,
+  however tall it is or far it reaches.
   `e2e/tests/12-frame.spec.js` checks it from 1500px to 320px.
 - **Editing in place**: `.cell-input`, `.cell-select`, `.cell-text`,
   `.invalid`.

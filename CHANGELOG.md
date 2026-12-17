@@ -5,6 +5,11 @@ page shows the entries between what runs and the newest release when it
 offers an update; docs/design.md ("Release notes") has the format, which
 every app's CHANGELOG.md follows too.
 
+## 0.7.2 (2026-12-16)
+
+### Fixed
+- Opening a panel from a page's controls (filters, a sort menu) could move the controls: off their own line to wrap beside the page links, or from beside the links to a line of their own. A panel no longer changes how the title bar is laid out.
+
 ## 0.7.1 (2026-12-12)
 
 ### Fixed
