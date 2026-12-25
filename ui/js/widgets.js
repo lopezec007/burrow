@@ -198,7 +198,8 @@ const hayOf = (o) => fold(`${o.label} ${o.group || ''} ${o.hint || ''} ${(o.path
  * Typing filters by label (case/accent-insensitive, every word must match);
  * Up/Down move, Enter or Tab picks the highlighted match, Escape restores the
  * previous selection. A name typed out in full counts as picked when the box
- * is left.
+ * is left. A box taken off the page with its list open (its row is removed,
+ * the page is left) is treated as left: the list never outlives it.
  */
 export function combo({ options, value = null, placeholder = '', allowClear = false, onChange, onCreate, inputClass = '', title = '', nested = false }) {
   const getOptions = typeof options === 'function' ? options : () => options;
@@ -290,9 +291,25 @@ export function combo({ options, value = null, placeholder = '', allowClear = fa
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
     filter(); renderList(); place();
+    if (!watching) watching = requestAnimationFrame(watch);
+  }
+  // The list closes when the box loses the focus (blur). A box that is taken
+  // off the page while it has the focus loses it without being told so in
+  // Firefox, which sends no blur to a removed element: the list stayed, and at
+  // the next scroll was placed against a box that is nowhere, the window's
+  // top-left corner. So while the list is open the box is looked at once a
+  // frame, and one that is gone, or no longer has the focus, is left as blur
+  // would have left it (Chrome does send the blur, and does just this).
+  let watching = 0;
+  function watch() {
+    watching = 0;
+    if (!popEl) return;
+    if (!input.isConnected || document.activeElement !== input) leave();
+    if (popEl) watching = requestAnimationFrame(watch);
   }
   function close() {
     if (!popEl) return;
+    cancelAnimationFrame(watching); watching = 0;
     popEl.remove(); popEl = null; listEl = null;
     input.setAttribute('aria-expanded', 'false');
     window.removeEventListener('scroll', place, true);
@@ -343,7 +360,8 @@ export function combo({ options, value = null, placeholder = '', allowClear = fa
       if (popEl) { e.stopPropagation(); showCurrent(); close(); }
     }
   });
-  input.addEventListener('blur', () => {
+  /** The box was left with its list open: what is typed is taken or dropped, and the list closes. */
+  function leave() {
     if (!popEl) return;
     if (allowClear && input.value.trim() === '') { commit(null); return; }
     // A name typed out in full counts as picked, even when the next thing touched is a button.
@@ -351,7 +369,8 @@ export function combo({ options, value = null, placeholder = '', allowClear = fa
     const exact = typed && input.value !== labelOf(current) ? getOptions().filter((o) => fold(o.label) === typed) : [];
     if (exact.length === 1) pick(exact[0]);
     else { showCurrent(); close(); }
-  });
+  }
+  input.addEventListener('blur', leave);
 
   return {
     el: root,

@@ -76,8 +76,8 @@ var staticFS embed.FS
 // Version is the semantic version of this release and VersionDate the day it
 // was cut. build is the git description, set via -ldflags "-X main.build=...".
 const (
-	Version     = "0.7.2"
-	VersionDate = "2026-12-16"
+	Version     = "0.7.3"
+	VersionDate = "2026-12-25"
 )
 
 var build = "dev"

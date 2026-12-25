@@ -5,6 +5,11 @@ page shows the entries between what runs and the newest release when it
 offers an update; docs/design.md ("Release notes") has the format, which
 every app's CHANGELOG.md follows too.
 
+## 0.7.3 (2026-12-25)
+
+### Fixed
+- A picker's list no longer stays behind, stuck in the window's top-left corner, when its box is taken off the page with the list open (Firefox: leaving the page, or a table row being removed under it).
+
 ## 0.7.2 (2026-12-16)
 
 ### Fixed
